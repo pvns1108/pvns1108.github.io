@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PK City Portfolio</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Prakash Kumar, developer and AI builder: drive through PK City to explore education, skills, projects, certificates, hackathons and contact details.">
+<meta name="theme-color" content="#05070d">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700;800;900&family=IBM+Plex+Sans:wght@400;500;600&family=Saira+Condensed:wght@500;600;700;800&family=Saira:ital,wght@0,400;0,600;0,700;0,800;1,700;1,800;1,900&display=swap">
+<link rel="stylesheet" href="css/style.css">
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+</head>
+<body>
+<a class="skip-link" href="#classic" data-action="classic">Skip to the classic portfolio</a>
+
+<canvas id="world" aria-hidden="true"></canvas>
+<div class="letterbox" aria-hidden="true"><span></span><span></span></div>
+<div class="speedlines" aria-hidden="true"></div>
+
+<!-- Title / loading screen -->
+<section id="loader" class="loader" aria-labelledby="loader-title">
+  <div class="loader-bg" aria-hidden="true"><span></span><span></span><span></span></div>
+  <div class="loader-inner">
+    <p class="kicker"><span class="kicker-dot"></span><span data-name>Prakash Kumar</span> presents</p>
+    <h1 id="loader-title" class="loader-title"><span data-world-title>PK CITY</span></h1>
+    <p class="loader-sub" data-world-tagline>A portfolio you can drive through</p>
+    <div class="progress" role="progressbar" aria-label="Loading the city" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+      <span class="progress-bar"></span>
+    </div>
+    <p class="progress-label" aria-live="polite">Loading the city…</p>
+    <div class="loader-actions" hidden>
+      <button type="button" class="cta" data-action="enter"><span>Enter the city</span><kbd>Enter</kbd></button>
+      <div class="loader-secondary">
+        <button type="button" class="chip-btn" data-action="skip-intro">Skip intro</button>
+        <button type="button" class="chip-btn" data-action="classic">Classic view</button>
+      </div>
+    </div>
+    <div class="loader-options sound-check" hidden>
+      <label class="toggle"><input type="checkbox" id="sound-on" checked><span class="toggle-ui" aria-hidden="true"></span>Engine &amp; city sound</label>
+      <label class="toggle"><input type="checkbox" id="gfx-high" checked><span class="toggle-ui" aria-hidden="true"></span>High graphics</label>
+    </div>
+    <p class="loader-tip" id="loader-tip">Tip: hold Shift for boost, Space to drift.</p>
+  </div>
+</section>
+
+<!-- Cinematic title card -->
+<div id="cine-title" class="cine-title" aria-hidden="true">
+  <span class="ct-rule"></span>
+  <p class="ct-eyebrow">Welcome to</p>
+  <p class="cine-title-main"><span data-world-title>PK CITY</span></p>
+  <p class="ct-sub" data-world-tagline>A portfolio you can drive through</p>
+  <span class="ct-rule"></span>
+</div>
+
+<!-- Driver card -->
+<div id="lower-third" class="driver-card" aria-hidden="true">
+  <div class="dc-photo"><img src="assets/prakash.jpg" alt="" width="96" height="96" data-photo></div>
+  <div class="dc-info">
+    <p class="dc-label">Driver</p>
+    <p class="dc-name" data-name>Prakash Kumar</p>
+    <p class="dc-role" data-role></p>
+    <p class="dc-place" data-location></p>
+  </div>
+</div>
+<p id="cue" class="cue" aria-hidden="true">Explore my world</p>
+<button type="button" id="skip-btn" class="chip-btn skip-btn" data-action="skip-intro" hidden>Skip intro <kbd>Esc</kbd></button>
+
+<!-- Mode select -->
+<section id="chooser" class="chooser" aria-labelledby="chooser-title" hidden>
+  <p class="kicker"><span class="kicker-dot"></span>Select mode</p>
+  <h2 id="chooser-title">How do you want to explore?</h2>
+  <div class="chooser-options">
+    <button type="button" class="choice" data-action="tour">
+      <svg class="choice-icon" viewBox="0 0 48 48" aria-hidden="true"><path d="M8 40c6-10 10-6 16-16s10-8 16-16" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-dasharray="2 6"/><circle cx="8" cy="40" r="4" fill="currentColor"/><circle cx="40" cy="8" r="4" fill="currentColor"/></svg>
+      <span class="choice-title">Guided tour</span>
+      <span class="choice-text">The car drives itself from district to district and stops at each one.</span>
+      <span class="choice-keys">Next / Prev or ← →</span>
+    </button>
+    <button type="button" class="choice" data-action="free">
+      <svg class="choice-icon" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="17" fill="none" stroke="currentColor" stroke-width="3"/><circle cx="24" cy="24" r="4" fill="currentColor"/><path d="M8 22h12M28 22h12M24 28v12" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+      <span class="choice-title">Free roam</span>
+      <span class="choice-text">Take the wheel. Boost, drift and pull up to a landmark to open it.</span>
+      <span class="choice-keys">W A S D · Shift boost · Space drift</span>
+    </button>
+  </div>
+  <button type="button" class="chip-btn" data-action="classic">Read the classic portfolio instead</button>
+</section>
+
+<!-- Heads-up display -->
+<header id="hud-top" class="hud hud-top" hidden>
+  <div class="location">
+    <span class="loc-world" data-world-title>PK CITY</span>
+    <span class="loc-district" id="hud-district" aria-live="polite">City Gate</span>
+  </div>
+  <div class="hud-tools">
+    <button type="button" class="tool" id="btn-mode" data-action="toggle-mode" aria-label="Switch to free roam">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M4 11h6M14 11h6M12 14v6" stroke="currentColor" stroke-width="2"/></svg>
+      <span class="tool-label">Drive</span>
+    </button>
+    <button type="button" class="tool" id="btn-sound" data-action="toggle-sound" aria-pressed="true" aria-label="Sound on">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16 8c1.5 1.2 1.5 6.8 0 8M18.5 5.5c3 2.6 3 10.4 0 13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <span class="tool-label">Sound</span>
+    </button>
+    <label class="tool tool-range" for="volume"><span class="visually-hidden">Volume</span>
+      <input type="range" id="volume" min="0" max="100" value="60">
+    </label>
+    <button type="button" class="tool" id="btn-fx" data-action="toggle-fx" aria-pressed="true" aria-label="High graphics">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l2.2 6.3L21 9l-5.3 4 1.9 6.8L12 16l-5.6 3.8L8.3 13 3 9l6.8-.7z" fill="currentColor"/></svg>
+      <span class="tool-label">GFX</span>
+    </button>
+    <button type="button" class="tool" data-action="help" aria-label="Controls">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M6 12h4M8 10v4M15 11h.01M18 13h.01" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+      <span class="tool-label">Controls</span>
+    </button>
+    <button type="button" class="tool" data-action="classic" aria-label="Classic view">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9 11h7M9 15h7" stroke="currentColor" stroke-width="2"/></svg>
+      <span class="tool-label">Classic</span>
+    </button>
+  </div>
+</header>
+
+<div id="banner" class="banner" hidden aria-hidden="true">
+  <p class="banner-top"><span>Entering</span><span data-banner-step></span></p>
+  <p class="banner-name" data-banner-name></p>
+  <span class="banner-bar"></span>
+  <p class="banner-sub" data-banner-sub></p>
+</div>
+
+<nav id="route" class="hud route" aria-label="City route" hidden>
+  <ol class="route-list" id="route-list"></ol>
+</nav>
+
+<div id="minimap-wrap" class="hud minimap" hidden aria-hidden="true"><canvas id="minimap"></canvas></div>
+
+<div id="drive-hud" class="hud drive-hud" hidden>
+  <canvas id="speedo" aria-hidden="true"></canvas>
+  <span id="speed" class="visually-hidden">0</span>
+  <p class="drive-hint" id="drive-hint"><kbd>W</kbd><kbd>S</kbd> throttle <kbd>A</kbd><kbd>D</kbd> steer <kbd>Shift</kbd> boost <kbd>Space</kbd> drift <kbd>E</kbd> open</p>
+</div>
+
+<div id="tour-controls" class="hud tour-controls" hidden>
+  <button type="button" class="pill-btn" data-action="prev"><kbd>←</kbd> Prev</button>
+  <button type="button" class="pill-btn primary" data-action="next">Next stop <kbd>→</kbd></button>
+</div>
+
+<div id="touch-pad" class="touch-pad" hidden>
+  <div class="pad-steer">
+    <button type="button" class="pad" data-key="left" aria-label="Steer left">◀</button>
+    <button type="button" class="pad" data-key="right" aria-label="Steer right">▶</button>
+  </div>
+  <div class="pad-pedals">
+    <button type="button" class="pad pad-small" data-key="boost" aria-label="Boost">N₂O</button>
+    <button type="button" class="pad" data-key="down" aria-label="Brake or reverse">▼</button>
+    <button type="button" class="pad pad-gas" data-key="up" aria-label="Accelerate">▲</button>
+  </div>
+</div>
+
+<button type="button" id="prompt" class="prompt" data-action="open-near" hidden></button>
+
+<!-- Detail panel -->
+<aside id="panel" class="panel" role="dialog" aria-modal="false" aria-labelledby="panel-title" hidden>
+  <div class="panel-head">
+    <p class="eyebrow" id="panel-eyebrow"></p>
+    <h2 id="panel-title" tabindex="-1"></h2>
+    <button type="button" class="panel-close" data-action="close-panel" aria-label="Close panel">×</button>
+  </div>
+  <div class="panel-body" id="panel-body"></div>
+  <div class="panel-foot" id="panel-foot" hidden>
+    <button type="button" class="pill-btn" data-action="prev">Prev</button>
+    <span class="panel-step" id="panel-step"></span>
+    <button type="button" class="pill-btn primary" data-action="next" id="panel-next">Next stop</button>
+  </div>
+</aside>
+
+<!-- Controls -->
+<section id="help" class="help" role="dialog" aria-modal="true" aria-labelledby="help-title" hidden>
+  <div class="help-card">
+    <p class="kicker"><span class="kicker-dot"></span>Pause</p>
+    <h2 id="help-title">Controls</h2>
+    <dl class="keys">
+      <dt><kbd>W</kbd> <kbd>↑</kbd></dt><dd>Accelerate</dd>
+      <dt><kbd>S</kbd> <kbd>↓</kbd></dt><dd>Brake, then reverse</dd>
+      <dt><kbd>A</kbd> <kbd>D</kbd></dt><dd>Steer (free roam) · previous / next stop (tour)</dd>
+      <dt><kbd>Shift</kbd></dt><dd>Boost</dd>
+      <dt><kbd>Space</kbd></dt><dd>Handbrake drift</dd>
+      <dt><kbd>E</kbd> <kbd>Enter</kbd></dt><dd>Open the nearest landmark</dd>
+      <dt><kbd>1</kbd> – <kbd>7</kbd></dt><dd>Jump to a district</dd>
+      <dt><kbd>T</kbd></dt><dd>Switch between guided tour and free roam</dd>
+      <dt><kbd>M</kbd></dt><dd>Mute or unmute</dd>
+      <dt><kbd>Esc</kbd></dt><dd>Close a panel</dd>
+    </dl>
+    <p class="help-note">You can also click any glowing landmark, or use the route bar at the bottom.</p>
+    <button type="button" class="pill-btn primary" data-action="close-help">Resume</button>
+  </div>
+</section>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<!-- Classic, accessible version of everything in the city -->
+<main id="classic" class="classic" tabindex="-1" hidden>
+  <div class="classic-inner" id="classic-inner"></div>
+</main>
+
+<noscript>
+  <div class="noscript">
+    <h1>Prakash Kumar</h1>
+    <p>Computer Science undergraduate at PSIT, Kanpur. This portfolio needs JavaScript for the 3D city.</p>
+    <p>Email: pvns1108@gmail.com · Phone: +91 6394477644 · <a href="https://github.com/pvns1108">GitHub</a> · <a href="https://www.linkedin.com/in/prakash-kumar-rai-25aaa42b0">LinkedIn</a> · <a href="assets/Prakash_Kumar_Resume.pdf">Resume (PDF)</a></p>
+  </div>
+</noscript>
+
+<script type="module" src="js/classic.js"></script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
