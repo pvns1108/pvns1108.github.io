@@ -1043,6 +1043,8 @@ let lastT = performance.now();
 let viewShift = 0;
 let elapsed = 0;
 let lodZ = Infinity;
+let lodDir = -1;
+const viewDir = new THREE.Vector3();
 let frameNo = 0;
 let cut = false;
 let lastLines = 0;
@@ -1212,8 +1214,10 @@ function frame(now) {
 
   for (const fn of districts.animated) fn(elapsed, dt);
   U.uTime.value = elapsed % 3600;
-  world.traffic.update(dt, car);
-  world.people.update(dt);
+  camera.getWorldDirection(viewDir);
+  const dir = viewDir.z > 0.2 ? 1 : -1;
+  world.traffic.update(dt, car, camera.position.z, dir);
+  world.people.update(dt, camera.position.z, dir);
   world.props.update(car.z);
   particles.update(dt);
 
@@ -1232,9 +1236,10 @@ function frame(now) {
 
   // detail follows the camera
   const viewZ = camera.position.z;
-  if (Math.abs(viewZ - lodZ) > 6) {
+  if (Math.abs(viewZ - lodZ) > 6 || dir !== lodDir) {
     lodZ = viewZ;
-    world.updateLOD(camera.position.y > 40 ? 9999 : viewZ, level.lod);
+    lodDir = dir;
+    world.updateLOD(viewZ, camera.position.y > 40 ? Math.max(level.lod, 60) * 1.4 : level.lod, dir);
   }
   // light that follows the player: nearest lamps' shadows, landmark lamp, moving reflections
   const staged = mode === 'intro' || mode === 'loading';
@@ -1343,7 +1348,7 @@ async function boot() {
   else if (saved === 'low') governor.range(LOW, LEVELS.length - 1);
   applyLevel(startLevel);
   world.skyEnvironment();
-  world.updateLOD(0, level.lod);
+  world.updateLOD(0, Math.max(level.lod, 30));
   world.traffic.update(0.016, car);
   // compile shaders for the real render target, in parallel where the browser allows it
   renderer.setRenderTarget(post ? post.targets.scene : null);

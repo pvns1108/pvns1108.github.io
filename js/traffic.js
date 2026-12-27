@@ -47,80 +47,84 @@ export function mirrorCar(geo, paint) {
   return m;
 }
 
-/** Moving cars on the cross streets plus parked cars, two instanced draws in all. */
-export function createTraffic(scene, geo, rnd) {
-  codeGeometry(geo);
+/** Moving cars on the cross streets plus parked cars: a good body up close, a light one further off. */
+export function createTraffic(scene, geoNear, geoFar, rnd) {
   const parked = [];
   for (const cz of CITY.CROSS) {
     for (const dir of [-1, 1]) {
       for (let x = 17; x < 130; x += 5.4 + rnd() * 7) {
         if (rnd() < 0.3) continue;
         const s = rnd() < 0.5 ? -1 : 1;
-        parked.push({ x: dir * x, z: cz + s * 4.85, yaw: (s * dir > 0 ? 1 : -1) * Math.PI / 2 + (rnd() - 0.5) * 0.04 });
+        parked.push({ x: dir * x, z: cz + s * 4.85, yaw: ((s * dir > 0 ? 1 : -1) * Math.PI) / 2 + (rnd() - 0.5) * 0.04, brake: -1 });
       }
     }
   }
   const moving = [];
   CITY.CROSS.forEach((cz) => {
-    for (const dir of [1, -1]) for (let k = 0; k < 2; k++) moving.push({ x: (rnd() - 0.5) * 380, z: cz - dir * 1.9, dir, cz, v: 0, brake: 0, speed: 9 + rnd() * 6 });
+    for (const dir of [1, -1]) for (let k = 0; k < 2; k++) moving.push({ x: (rnd() - 0.5) * 380, z: cz - dir * 1.9, dir, cz, v: 0, brake: 0, speed: 9 + rnd() * 6, yaw: (-dir * Math.PI) / 2 });
   });
+  const cars = [...parked, ...moving];
+  for (const c of cars) {
+    c.paint = new THREE.Color(PAINTS[Math.floor(rnd() * PAINTS.length)]);
+    c.size = new THREE.Vector3(0.92 + rnd() * 0.08, 0.98 + rnd() * 0.3, 0.9 + rnd() * 0.12); // proportions vary, so the street does not repeat one car
+  }
   const mat = vehicleMaterial();
-  const make = (n) => {
+  const make = (geo, shadow) => {
+    codeGeometry(geo);
     const g = new THREE.InstancedBufferGeometry();
     g.index = geo.index;
     for (const k of Object.keys(geo.attributes)) g.setAttribute(k, geo.attributes[k]);
-    const a = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4);
+    const a = new THREE.InstancedBufferAttribute(new Float32Array(cars.length * 4), 4).setUsage(THREE.DynamicDrawUsage);
     g.setAttribute('aCar', a);
-    g.boundingSphere = geo.boundingSphere;
-    const m = new THREE.InstancedMesh(g, mat, n);
-    m.castShadow = m.receiveShadow = true;
+    const m = new THREE.InstancedMesh(g, mat, cars.length);
+    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    m.castShadow = shadow;
+    m.receiveShadow = true;
+    m.frustumCulled = false;
+    m.count = 0;
     scene.add(m);
-    return [m, a];
+    return { m, a, n: 0 };
   };
+  const near = make(geoNear, true);
+  const far = make(geoFar, false);
   const M = new THREE.Matrix4();
   const Q = new THREE.Quaternion();
-  const S = new THREE.Vector3(1, 1, 1);
   const P = new THREE.Vector3();
   const UP = new THREE.Vector3(0, 1, 0);
-  const col = new THREE.Color();
-  const paint = (a, i, brake) => {
-    col.set(PAINTS[Math.floor(rnd() * PAINTS.length)]);
-    a.setXYZW(i, col.r, col.g, col.b, brake);
+  const add = (set, c) => {
+    set.m.setMatrixAt(set.n, M.compose(P.set(c.x, 0, c.z), Q.setFromAxisAngle(UP, c.yaw), c.size));
+    set.a.setXYZW(set.n, c.paint.r, c.paint.g, c.paint.b, c.brake);
+    set.n++;
   };
-  // proportions vary a little, so the street does not repeat one car
-  const body = () => S.set(0.92 + rnd() * 0.08, 0.98 + rnd() * 0.3, 0.9 + rnd() * 0.12);
-  const [pm, pa] = make(parked.length);
-  parked.forEach((c, i) => {
-    paint(pa, i, -1);
-    pm.setMatrixAt(i, M.compose(P.set(c.x, 0, c.z), Q.setFromAxisAngle(UP, c.yaw), body()));
-  });
-  pm.computeBoundingSphere();
-  const [mm, ma] = make(moving.length);
-  moving.forEach((c, i) => {
-    paint(ma, i, 0);
-    c.s = body().clone();
-  });
-  mm.frustumCulled = false;
-  void MAIN_ONLY;
   return {
-    parked: pm, moving: mm, material: mat,
-    update(dt, player) {
-      moving.forEach((c, i) => {
-        const near = Math.abs(player.z - c.cz) < 17;
+    material: mat,
+    update(dt, player, camZ = player.z, dir = -1) {
+      for (const c of moving) {
+        const close = Math.abs(player.z - c.cz) < 17;
         const before = c.dir > 0 ? c.x < -9.5 && c.x > -24 : c.x > 9.5 && c.x < 24;
-        let target = near && before ? 0 : c.speed;
+        let target = close && before ? 0 : c.speed;
         for (const o of moving) if (o !== c && o.cz === c.cz && o.dir === c.dir && (o.x - c.x) * c.dir > 0 && (o.x - c.x) * c.dir < 8 + c.v) target = Math.min(target, o.v * 0.8);
-        const a = (target - c.v) * Math.min(1, dt * (target < c.v ? 3.2 : 0.9));
-        c.v += a;
+        c.v += (target - c.v) * Math.min(1, dt * (target < c.v ? 3.2 : 0.9));
         c.brake += ((target < c.v - 0.3 || (target === 0 && c.v < 0.5) ? 1 : 0) - c.brake) * Math.min(1, dt * 10);
         c.x += c.dir * c.v * dt;
         if (c.x > 205) c.x = -205;
         if (c.x < -205) c.x = 205;
-        ma.setW(i, c.brake);
-        mm.setMatrixAt(i, M.compose(P.set(c.x, 0, c.z), Q.setFromAxisAngle(UP, (-c.dir * Math.PI) / 2), c.s));
-      });
-      ma.needsUpdate = true;
-      mm.instanceMatrix.needsUpdate = true;
+      }
+      near.n = far.n = 0;
+      for (const c of cars) {
+        const ahead = (c.z - camZ) * dir;
+        if (ahead < -14 || ahead > 300) continue;
+        const d = Math.hypot(ahead, c.x);
+        // buildings hide the depths of a side street until you are nearly level with it
+        if (Math.abs(c.x) > 24 + 900 / Math.max(6, ahead)) continue;
+        add(d < 46 ? near : far, c);
+      }
+      for (const s of [near, far]) {
+        s.m.count = s.n;
+        s.m.visible = s.n > 0;
+        s.a.needsUpdate = true;
+        s.m.instanceMatrix.needsUpdate = true;
+      }
     },
   };
 }

@@ -1,6 +1,7 @@
 // Street furniture, trees, overhead cables. Everything is instanced; lamps and signals carry a live state.
 import * as THREE from 'three';
 import { CITY, lamps, patchMaterial, U } from './light.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MAIN_ONLY, MIRROR_ONLY } from './ground.js';
 
 const PROP_GLSL = `
@@ -34,7 +35,15 @@ function propMaterial(noise) {
     Object.assign(sh.uniforms, own);
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec4 aPart; attribute float aState; varying vec3 vWorld; varying vec3 vWN; varying float vAO; flat varying float vMat; flat varying float vState;')
-      .replace('#include <project_vertex>', '#include <project_vertex>\n{ mat4 im = modelMatrix * instanceMatrix; vWorld = ( im * vec4( transformed, 1.0 ) ).xyz; vWN = mat3( im ) * objectNormal; vAO = aPart.r; vMat = aPart.g; vState = aState; }');
+      .replace('#include <project_vertex>', `#include <project_vertex>
+        {
+          #ifdef USE_INSTANCING
+            mat4 im = modelMatrix * instanceMatrix;
+          #else
+            mat4 im = modelMatrix;
+          #endif
+          vWorld = ( im * vec4( transformed, 1.0 ) ).xyz; vWN = mat3( im ) * objectNormal; vAO = aPart.r; vMat = aPart.g; vState = aState;
+        }`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>\n${PROP_GLSL}`)
       .replace('#include <map_fragment>', 'diffuseColor.rgb = propSkin();')
@@ -115,14 +124,13 @@ export function createProps(scene, packs, tex, rnd) {
   }
 
   function put(name, x, y, z, ry = 0, s = 1, state = -1, ref = null) {
-    const key = `${name}|${name === 'lamp' ? 0 : chunk(z)}`;
+    const key = name === 'lamp' || name.startsWith('signal') ? name : `~${chunk(z)}`; // everything else is merged per stretch
     let b = buckets.get(key);
-    if (!b) buckets.set(key, (b = { name, items: [] }));
-    b.items.push({ m: m4.compose(p3.set(x, y, z), q.setFromEuler(e.set(0, ry, 0)), s3.setScalar(s)).clone(), state, ref });
+    if (!b) buckets.set(key, (b = { name, merged: key[0] === '~', items: [] }));
+    b.items.push({ name, m: m4.compose(p3.set(x, y, z), q.setFromEuler(e.set(0, ry, 0)), s3.setScalar(s)).clone(), state, ref });
   }
 
   const T = treeMaterials(tex);
-  const trees = new Map();
   for (const k of ['a', 'b', 'c']) {
     for (const part of ['bark', 'leaf', 'bark_l', 'leaf_l']) {
       const g = prep(packs.trees.meshes.get(`${k}_${part}`).geometry);
@@ -130,17 +138,37 @@ export function createProps(scene, packs, tex, rnd) {
       geos.set(`tree_${k}_${part}`, g);
     }
   }
+  const forest = { a: [], b: [], c: [] };
   function tree(kind, x, y, z, s = 1) {
-    const key = `${kind}|${chunk(z)}`;
-    if (!trees.has(key)) trees.set(key, { kind, z: CITY.ROAD_Z0 + 44 - (chunk(z) + 0.5) * CH, items: [] });
-    trees.get(key).items.push(m4.compose(p3.set(x, y, z), q.setFromEuler(e.set(0, rnd() * 6.28, 0)), s3.set(s * (0.94 + rnd() * 0.12), s, s * (0.94 + rnd() * 0.12))).clone());
+    forest[kind].push({ z, m: m4.compose(p3.set(x, y, z), q.setFromEuler(e.set(0, rnd() * 6.28, 0)), s3.set(s * (0.94 + rnd() * 0.12), s, s * (0.94 + rnd() * 0.12))).clone() });
   }
 
   const lampMesh = { mesh: null, attr: null, order: [] };
   const signals = [];
-  const lodTrees = [];
+  const treeSets = [];
   function build() {
     for (const b of buckets.values()) {
+      if (!b.merged) continue;
+      const parts = b.items.map((it) => {
+        const src = geos.get(it.name);
+        const g = new THREE.BufferGeometry();
+        g.setIndex(src.index);
+        for (const k of ['position', 'normal', 'aPart']) g.setAttribute(k, src.attributes[k]);
+        const f = g.toNonIndexed();
+        const plain = new THREE.BufferGeometry(); // plain float copies: quantised normals cannot be merged after a transform
+        for (const k of ['position', 'normal', 'aPart']) { const at = f.attributes[k]; const arr = new Float32Array(at.count * at.itemSize); for (let i = 0; i < at.count; i++) for (let c = 0; c < at.itemSize; c++) arr[i * at.itemSize + c] = at.getComponent(i, c); plain.setAttribute(k, new THREE.BufferAttribute(arr, at.itemSize)); }
+        plain.applyMatrix4(it.m);
+        plain.setAttribute('aState', new THREE.BufferAttribute(new Float32Array(plain.attributes.position.count).fill(it.state), 1));
+        return plain;
+      });
+      const mesh = new THREE.Mesh(mergeGeometries(parts), mat);
+      mesh.geometry.computeBoundingSphere();
+      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.layers.set(MAIN_ONLY);
+      scene.add(mesh);
+    }
+    for (const b of buckets.values()) {
+      if (b.merged) continue;
       const src = geos.get(b.name);
       const g = new THREE.InstancedBufferGeometry();
       g.index = src.index;
@@ -152,26 +180,33 @@ export function createProps(scene, packs, tex, rnd) {
       b.items.forEach((it, i) => mesh.setMatrixAt(i, it.m));
       mesh.computeBoundingSphere();
       mesh.castShadow = mesh.receiveShadow = true;
-      if (/bollard|rack|bin|grate|cone|cabinet/.test(b.name)) mesh.layers.set(MAIN_ONLY);
       scene.add(mesh);
       if (b.name === 'lamp') Object.assign(lampMesh, { mesh, attr: st, order: b.items.map((i) => i.ref) });
       if (b.name.startsWith('signal')) signals.push({ attr: st, items: b.items });
     }
-    for (const t of trees.values()) {
-      const make = (part, material, layer) => {
-        const im = new THREE.InstancedMesh(geos.get(`tree_${t.kind}_${part}`), material, t.items.length);
-        t.items.forEach((m, i) => im.setMatrixAt(i, m));
-        im.computeBoundingSphere();
-        im.castShadow = im.receiveShadow = true;
+    for (const [kind, items] of Object.entries(forest)) {
+      if (!items.length) continue;
+      items.sort((a, b) => b.z - a.z);
+      const make = (part, material, layer, shadow) => {
+        const im = new THREE.InstancedMesh(geos.get(`tree_${kind}_${part}`), material, items.length);
+        im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        im.frustumCulled = false;
+        im.castShadow = shadow;
+        im.receiveShadow = true;
+        im.count = 0;
         if (part.startsWith('leaf')) im.customDepthMaterial = T.depth;
-        if (layer) im.layers.set(layer);
+        if (layer !== undefined) im.layers.set(layer);
         scene.add(im);
         return im;
       };
-      lodTrees.push({ z: t.z, hi: [make('bark', T.bark, MAIN_ONLY), make('leaf', T.leaf, MAIN_ONLY)], lo: [make('bark_l', T.bark), make('leaf_l', T.leaf)], near: null });
+      treeSets.push({
+        items,
+        hi: [make('bark', T.bark, MAIN_ONLY, true), make('leaf', T.leaf, MAIN_ONLY, true)],
+        lo: [make('bark_l', T.bark, MAIN_ONLY, false), make('leaf_l', T.leaf, MAIN_ONLY, false)],
+        mirror: [make('bark_l', T.bark, MIRROR_ONLY, false), make('leaf_l', T.leaf, MIRROR_ONLY, false)],
+      });
     }
     buckets.clear();
-    trees.clear();
   }
 
   /* overhead service cables, sagging from pole to pole */
@@ -271,14 +306,29 @@ export function createProps(scene, packs, tex, rnd) {
       if (ch) s.attr.needsUpdate = true;
     }
   }
-  function updateLOD(z, range = 62) {
-    for (const t of lodTrees) {
-      const n = Math.abs(t.z - z) < range + CH / 2;
-      if (n === t.near) continue;
-      t.near = n;
-      t.hi.forEach((m) => (m.visible = n));
-      t.lo.forEach((m) => m.layers.set(n ? MIRROR_ONLY : 0));
-      t.lo.forEach((m) => (m.castShadow = !n));
+  /** Full trees near the camera, light ones to 260 m. */
+  function updateLOD(z, range = 62, dir = -1) {
+    const fill = (meshes, list) => {
+      for (const m of meshes) {
+        m.count = list.length;
+        m.visible = list.length > 0;
+        list.forEach((t, i) => m.setMatrixAt(i, t.m));
+        m.instanceMatrix.needsUpdate = true;
+      }
+    };
+    for (const s of treeSets) {
+      const near = [];
+      const mid = [];
+      const mir = [];
+      for (const t of s.items) {
+        const ahead = (t.z - z) * dir;
+        if (ahead < -34 || ahead > 270) continue;
+        (ahead < range ? near : mid).push(t);
+        if (ahead < 130) mir.push(t);
+      }
+      fill(s.hi, near);
+      fill(s.lo, mid);
+      fill(s.mirror, mir);
     }
   }
   return { put, tree, build, cables, furnish, update, updateLOD, material: mat, treeMaterials: T };

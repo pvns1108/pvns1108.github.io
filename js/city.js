@@ -80,9 +80,9 @@ const FACADE_GLSL = `
       S.normal = normalize( n + T * ( ( hp - 0.5 ) * 0.022 + ( nz.g - 0.5 ) * 0.02 ) + B * ( ( fract( hp * 7.7 ) - 0.5 ) * 0.022 + ( nz.r - 0.5 ) * 0.02 ) );
       if ( ex < 0.5 ) {
         float h0 = h11( seed * 7.13 + vB.w ), h1 = h11( seed * 3.7 + 1.3 ), h2 = h11( seed * 5.9 + 2.1 ), h3 = h11( seed * 11.0 + 0.7 );
-        float on = step( h0, vC.w * uWake ); vec3 d = vec3( dot( toEye, T ), toEye.y, - dot( toEye, n ) ); float hz;
-        vec3 c = room( vRoom, d, vFloorH, vC.x + floor( h1 * vC.y * 0.999 ), step( 0.5, h2 ), hz );
-        float gain = mix( 0.55, 1.35, h3 ); vec3 tone = mix( vec3( 1.12, 0.96, 0.74 ), vec3( 0.86, 0.98, 1.16 ), step( 0.8, h11( seed * 17.0 ) ) );
+        float on = step( vA.w, vC.w * uWake ); vec3 d = vec3( dot( toEye, T ), toEye.y, - dot( toEye, n ) ); float hz;
+        vec3 c = room( vRoom, d, vFloorH, vC.x, step( 0.5, h2 ), hz );
+        float gain = mix( 0.55, 1.35, vC.y ); vec3 tone = mix( vec3( 1.12, 0.96, 0.74 ), vec3( 0.86, 0.98, 1.16 ), step( 0.8, h11( seed * 17.0 ) ) );
         bool shop = vFloorH > 3.8; float cover = 0.0; vec3 cloth = vec3( 0.0 );
         if ( ! shop ) {
           float k = h11( seed * 23.0 + 4.0 ); vec3 dye = mix( vec3( 0.9, 0.78, 0.6 ), vec3( h1, h2, h3 ) * 0.5 + 0.35, 0.35 );
@@ -128,7 +128,13 @@ export function facadeMaterial(tex) {
   #define vFloorH vId.z
  `)
       .replace('#include <project_vertex>', `#include <project_vertex>
-        { mat4 im = modelMatrix * instanceMatrix; vWorld = ( im * vec4( transformed, 1.0 ) ).xyz; vWN = mat3( im ) * objectNormal; vRm = vec3( uv, aPart.r ); vId = vec3( aPart.gb, aFloorH ); vA = aA; vB = aB; vC = aC; }`)
+        {
+          #ifdef USE_INSTANCING
+            mat4 im = modelMatrix * instanceMatrix;
+          #else
+            mat4 im = modelMatrix;
+          #endif
+          vWorld = ( im * vec4( transformed, 1.0 ) ).xyz; vWN = mat3( im ) * objectNormal; vRm = vec3( uv, aPart.r ); vId = vec3( aPart.gb, aFloorH ); vA = aA; vB = aB; vC = aC; }`)
       .replace('#include <uv_vertex>', '');
     sh.vertexShader = sh.vertexShader.replace('attribute vec4 aPart;', 'attribute vec2 uv_; attribute vec4 aPart;').replace('vRm = vec3( uv, ', 'vRm = vec3( uv_, ');
     sh.fragmentShader = sh.fragmentShader
@@ -185,12 +191,65 @@ function distantMaterial(tex) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Street buildings further away: one box, same windows                */
+/* ------------------------------------------------------------------ */
+// Every window's light, room and shape is stored in a small texture, so the box shows the same lit windows,
+// shop signs and balconies as the modelled building it replaces.
+export const CELLS = 256; // texels per building: 8 bays x 30 floors, then the shops
+const KIND = { res_a: 0, res_b: 0, res_ac: 0, bal_a: 1, bal_b: 1, off_a: 2, off_b: 3, cw_a: 4, brk_a: 5, brk_ac: 5, jaali: 6, blank: 7, blank_p: 7 };
+const SHOPKIND = { shop_a: 0, shop_b: 1, shop_c: 0, shutter: 2, lobby: 3, gwall: 4 };
+function blockMaterial(tex, data) {
+  const mat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 1, metalness: 0 });
+  const extra = { tWallA: { value: tex.wallA }, tNoise: { value: tex.noise }, tRooms: { value: tex.rooms }, tSigns: { value: tex.signs }, tCells: { value: data } };
+  return patchMaterial(mat, 'block', (sh) => {
+    Object.assign(sh.uniforms, extra);
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec4 aA; attribute vec4 aB; attribute vec4 aC; attribute vec4 aD; varying vec3 vWorld; varying vec3 vWN; flat varying vec4 vA; flat varying vec4 vB; flat varying vec4 vC; flat varying vec4 vD;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\n{ mat4 im = modelMatrix * instanceMatrix; vWorld = ( im * vec4( transformed, 1.0 ) ).xyz; vWN = mat3( im ) * objectNormal; vA = aA; vB = aB; vC = aC; vD = aD; }');
+    // A: wall, trim, seed, row   B: tint, lit   C: bays, floors, bay scale, height of the first floor   D: centre z, side, top, frame
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform mediump sampler2DArray tWallA; uniform sampler2D tNoise; uniform sampler2D tRooms; uniform sampler2D tSigns; uniform sampler2D tCells; uniform float uWake;
+        varying vec3 vWorld; varying vec3 vWN; flat varying vec4 vA; flat varying vec4 vB; flat varying vec4 vC; flat varying vec4 vD; vec3 dAlb; float dRough; vec3 dGlow; float dAO;
+        const float WM[ 6 ] = float[ 6 ]( 3.0, 2.4, 3.2, 2.6, 0.8, 1.2 );
+        float bx( vec2 p, vec2 lo, vec2 hi, vec2 aa ) { vec2 a = smoothstep( lo - aa, lo + aa, p ) * ( 1.0 - smoothstep( hi - aa, hi + aa, p ) ); return a.x * a.y; }
+        vec3 roomFar( float cell, vec2 r ) { vec2 c = vec2( mod( cell, 4.0 ), floor( cell / 4.0 + 0.001 ) ); r = clamp( r, 0.02, 0.98 ); return ( exp2( textureLod( tRooms, vec2( ( c.x + r.x ) / 4.0, 1.0 - ( c.y + 1.0 - r.y ) / 5.0 ), 2.5 ).rgb * 6.189825 ) - 1.0 ) / 6.0; }
+        void blockSkin() {
+          vec3 n = normalize( vWN ); bool front = abs( n.x ) > 0.7; vec3 T = front ? vec3( 0.0, 0.0, - sign( n.x ) ) : vec3( sign( n.z ), 0.0, 0.0 ); vec2 w = vec2( dot( vWorld, T ), vWorld.y ); vec4 nz = texture2D( tNoise, w / 9.0 + vA.z );
+          vec3 wall = texture( tWallA, vec3( w / WM[ int( vA.x + 0.5 ) ], vA.x ) ).rgb * vB.rgb * 1.35 * mix( 0.8, 1.14, nz.r ); float run = texture2D( tNoise, vec2( w.x / 3.3, w.y / 60.0 + vA.z ) ).b * 0.7 + 0.2; wall *= mix( 1.0, 0.62, smoothstep( 0.52, 0.86, run ) );
+          dGlow = vec3( 0.0 ); dRough = 0.86; dAO = 1.0; dAlb = wall; if ( abs( n.y ) > 0.7 ) { dAlb = vec3( 0.1, 0.098, 0.094 ) * mix( 0.6, 1.2, nz.g ); return; }
+          float along = front ? ( vWorld.z - vD.x ) * vD.y * -1.0 : w.x; vec2 cs = vec2( 3.6 * vC.z, 3.3 ); vec2 p = front ? vec2( - along / cs.x + vC.x * 0.5, ( vWorld.y - vC.w ) / cs.y ) : vec2( w.x / 3.6, ( vWorld.y - vC.w ) / cs.y ); vec2 c = floor( p ), f = fract( p ), aa = fwidth( p ) * 0.6 + 0.003;
+          if ( vWorld.y > vD.z - 0.06 ) { dAlb = mix( wall, vec3( 0.42, 0.4, 0.37 ), 0.5 ); return; }
+          vec3 fr = vD.w < 0.5 ? vec3( 0.035 ) : vD.w < 1.5 ? vec3( 0.5 ) : vec3( 0.1, 0.062, 0.038 ); int row = int( vA.w + 0.5 );
+          if ( vWorld.y < vC.w ) { // street level
+            if ( ! front || vC.w < 2.0 ) { dAlb *= mix( 0.6, 1.0, smoothstep( 0.0, 1.4, vWorld.y ) ); return; }
+            vec4 d = texelFetch( tCells, ivec2( 240 + int( clamp( c.x, 0.0, 7.0 ) ), row ), 0 ); float kind = floor( d.b * 8.0 + 0.5 ), y = vWorld.y; float ax = abs( f.x - 0.5 );
+            if ( kind > 3.5 ) return; if ( kind > 2.5 ) { float o = bx( vec2( f.x, y ), vec2( 0.1, 0.15 ), vec2( 0.9, 3.2 ), vec2( aa.x, aa.y * 3.3 ) ); dAlb = mix( wall, vec3( 0.03 ), o ); dGlow = roomFar( 11.0, vec2( f.x, y / 4.2 ) ) * o * 0.8 * uWake; return; }
+            float cell = floor( d.r * 255.0 + 0.5 ); float sgn = bx( vec2( f.x, y ), vec2( 0.022, 3.02 ), vec2( 0.978, 3.88 ), vec2( aa.x, aa.y * 3.3 ) ); vec2 sc = vec2( mod( cell, 4.0 ), floor( cell / 4.0 + 0.001 ) ); vec2 su = clamp( vec2( ( f.x - 0.022 ) / 0.956, ( y - 3.02 ) / 0.86 ), 0.01, 0.99 ); vec3 st = textureLod( tSigns, vec2( ( sc.x + su.x ) / 4.0, 1.0 - ( sc.y + 1.0 - su.y ) / 12.0 ), clamp( log2( aa.x * 420.0 ), 0.0, 6.0 ) ).rgb;
+            float gl = bx( vec2( f.x, y ), vec2( 0.06, 0.38 ), vec2( 0.94, 2.95 ), vec2( aa.x, aa.y * 3.3 ) ); float open = kind < 1.5 ? 1.0 : 0.0; vec3 rm = roomFar( floor( d.g * 255.0 + 0.5 ), vec2( f.x, y / 4.2 ) ) * 1.45 * uWake;
+            if ( kind > 0.5 && kind < 1.5 ) { float aw = step( 2.2, y ) * step( y, 2.95 ); rm *= 1.0 - aw; dAlb = mix( dAlb, vec3( 0.3, 0.12, 0.08 ), aw ); }
+            dAlb = mix( dAlb, open > 0.5 ? vec3( 0.02 ) : vec3( 0.12, 0.15, 0.16 ) * ( 0.7 + 0.3 * sin( y * 70.0 ) ), gl ); dGlow = rm * gl * open + st * sgn * ( open > 0.5 ? 1.5 : 0.1 ) * uWake; dAlb = mix( dAlb, st * 0.4, sgn ); return;
+          }
+          vec4 d = front ? texelFetch( tCells, ivec2( int( clamp( c.x, 0.0, 7.0 ) ) + int( clamp( c.y, 0.0, 29.0 ) ) * 8, row ), 0 ) : vec4( fract( sin( dot( c + vA.w, vec2( 12.99, 78.23 ) ) ) * 43758.5 ), vC.x * 0.0 + 0.012, mod( c.x + floor( vA.z * 7.0 ), 3.0 ) < 0.5 ? ( vA.x > 3.5 ? 5.0 : 0.0 ) / 8.0 : 7.0 / 8.0, 0.5 );
+          float k = floor( d.b * 8.0 + 0.5 ); vec2 lo, hi; if ( k < 0.5 ) { lo = vec2( 0.236, 0.288 ); hi = vec2( 0.764, 0.772 ); } else if ( k < 1.5 ) { lo = vec2( 0.153, 0.018 ); hi = vec2( 0.847, 0.727 ); } else if ( k < 2.5 ) { lo = vec2( 0.05, 0.227 ); hi = vec2( 0.95, 0.864 ); } else if ( k < 3.5 ) { lo = vec2( -0.1, 0.288 ); hi = vec2( 1.1, 0.788 ); } else if ( k < 4.5 ) { lo = vec2( -0.1, 0.26 ); hi = vec2( 1.1, 1.1 ); } else if ( k < 5.5 ) { lo = vec2( 0.125, 0.258 ); hi = vec2( 0.875, 0.788 ); } else if ( k < 6.5 ) { lo = vec2( 0.083, 0.09 ); hi = vec2( 0.917, 0.894 ); } else { return; }
+          float win = bx( f, lo, hi, aa ); if ( k > 4.5 && k < 5.5 ) win *= 1.0 - bx( f, vec2( 0.4, -1.0 ), vec2( 0.6, 2.0 ), aa ); float mull = 0.0; if ( k > 1.5 && k < 4.5 ) { float m = abs( fract( f.x * ( k > 3.5 ? 2.0 : 3.0 ) + ( k > 3.5 ? 0.0 : 0.0 ) ) - 0.5 ); mull = smoothstep( 0.5 - aa.x * 3.0 - 0.025, 0.5, m ); }
+          float on = step( d.r, vB.w * uWake ); vec3 rm = k > 5.5 ? vec3( 0.5, 0.36, 0.22 ) : roomFar( floor( d.g * 255.0 + 0.5 ), f ) * vec3( 1.06, 0.96, 0.8 ); float gain = mix( 0.55, 1.35, d.a );
+          dAlb = mix( dAlb, vec3( 0.008 ), win ); dAlb = mix( dAlb, fr, win * mull ); dRough = mix( dRough, 0.06, win ); dGlow = rm * gain * on * win * ( 1.0 - mull * 0.8 );
+          // shade cast into the window recess, and the balcony's slab and rail
+          dAlb *= mix( 1.0, 0.7, bx( f, lo - 0.02, hi + 0.02, aa ) * ( 1.0 - win ) ); if ( k > 0.5 && k < 1.5 ) { float rail = bx( f, vec2( 0.03, 0.0 ), vec2( 0.97, 0.3 ), aa ); dGlow *= 1.0 - rail * 0.45; dAlb = mix( dAlb, vec3( 0.05 ), rail * 0.4 ); dAlb = mix( dAlb, wall * 1.1, bx( f, vec2( 0.02, 0.96 ), vec2( 0.98, 1.0 ), aa ) ); dAO = mix( 1.0, 0.55, smoothstep( 0.55, 1.0, f.y ) ); }
+          if ( k < 4.0 || k > 4.6 ) dAlb *= mix( 0.8, 1.0, smoothstep( 0.0, 0.05, f.y ) );
+        }`)
+      .replace('#include <map_fragment>', 'blockSkin(); diffuseColor.rgb = dAlb;')
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = dRough;')
+      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance = dGlow;')
+      .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n iblIrradiance *= dAO; radiance *= dAO;');
+  });
+}
+
+/* ------------------------------------------------------------------ */
 /* Placement                                                           */
 /* ------------------------------------------------------------------ */
 export function createCity(kit, tex, rnd) {
-  const CH = 44;
-  const chunkOf = (z) => Math.max(0, Math.floor((CITY.ROAD_Z0 + 44 - z) / CH));
-  const buckets = new Map();
   const near = facadeMaterial(tex);
   const far = distantMaterial(tex);
   const m4 = new THREE.Matrix4();
@@ -200,6 +259,8 @@ export function createCity(kit, tex, rnd) {
   const s3 = new THREE.Vector3();
   const pick = (a) => a[Math.floor(rnd() * a.length) % a.length];
   const lin = (hex) => new THREE.Color(hex);
+  const groups = []; // one per building: its parts, its box and its window lights
+  let group = null;
 
   // geometry attributes the facade shader expects, prepared once per module
   const geos = new Map();
@@ -212,17 +273,29 @@ export function createCity(kit, tex, rnd) {
     geos.set(name, g);
   }
 
+  /** Start a building. box: stand-in shown from afar ({ x, z, w, d, h, bays, floors, sx, y0, side }). */
+  function begin(z, box = null) {
+    group = { z, box, parts: [], cells: new Uint8Array(CELLS * 4).fill(0) };
+    groups.push(group);
+    return group;
+  }
   function put(module, x, y, z, ry, look, o = {}) {
-    const key = `${chunkOf(z)}|${module}`;
-    let b = buckets.get(key);
-    if (!b) buckets.set(key, (b = { module, chunk: chunkOf(z), items: [] }));
+    if (!group) begin(z);
     q.setFromEuler(e.set(0, ry, 0));
-    b.items.push({
-      m: m4.compose(v.set(x, y, z), q, s3.set(o.sx ?? 1, o.sy ?? 1, o.sz ?? 1)).clone(),
-      a: [o.wall ?? look.wall, o.trim ?? look.trim, o.seed ?? rnd(), 0],
-      b: [look.tint.r, look.tint.g, look.tint.b, o.sign ?? Math.floor(rnd() * 997)],
-      c: [o.room?.[0] ?? look.rooms[0], o.room?.[1] ?? look.rooms[1], look.frame, o.lit ?? look.lit],
+    const r = o.room ?? look.rooms;
+    const lit = rnd();
+    const cell = r[0] + Math.min(r[1] - 1, Math.floor(rnd() * r[1]));
+    const gain = rnd();
+    group.parts.push({
+      module, m: m4.compose(v.set(x, y, z), q, s3.set(o.sx ?? 1, o.sy ?? 1, o.sz ?? 1)).toArray(),
+      a: [o.wall ?? look.wall, o.trim ?? look.trim, o.seed !== undefined ? o.seed % 97 : rnd(), lit],
+      b: [look.tint.r, look.tint.g, look.tint.b, o.sign ?? Math.floor(rnd() * 97)],
+      c: [cell, gain, look.frame, o.lit ?? look.lit],
     });
+    if (o.cell !== undefined) {
+      const kind = o.cell >= 240 ? SHOPKIND[module] : KIND[module];
+      group.cells.set(o.cell >= 240 ? [o.sign ?? 0, cell, (kind / 8) * 255, 128] : [Math.min(254, lit * 255), cell, ((kind ?? 7) / 8) * 255, gain * 255], o.cell * 4);
+    }
   }
 
   const lookOf = (style, o = {}) => {
@@ -244,6 +317,7 @@ export function createCity(kit, tex, rnd) {
     const fx = x - (side * w) / 2;
     const ry = side < 0 ? Math.PI / 2 : -Math.PI / 2;
     const seed0 = rnd();
+    begin(z, { x, z, w, d, h: H, bays, floors, sx, y0: Y0, side, look });
     const zAt = (i) => z + side * (-d / 2 + (i + 0.5) * BAY * sx); // left to right as seen from the street
     const signIdx = [];
     // street level
@@ -253,7 +327,7 @@ export function createCity(kit, tex, rnd) {
       const ti = SHOP_TYPES.indexOf(type);
       const sign = ti * 8 + Math.floor(rnd() * 8);
       const isShop = g.startsWith('shop');
-      put(g, fx, 0, zAt(i), ry, look, { sx, room: isShop ? ROOMS[type] : g === 'lobby' ? ROOMS.stairs : look.rooms, sign, lit: isShop || g === 'lobby' ? 1 : look.lit, seed: rnd() });
+      put(g, fx, 0, zAt(i), ry, look, { sx, room: isShop ? ROOMS[type] : g === 'lobby' ? ROOMS.stairs : look.rooms, sign, lit: isShop || g === 'lobby' ? 1 : look.lit, seed: rnd(), cell: 240 + i });
       if (isShop) {
         signIdx.push(sign);
         const c = type === 'pharmacy' || type === 'electro' ? new THREE.Color(0.95, 1.05, 1.15) : new THREE.Color(1.25, 0.92, 0.6);
@@ -267,7 +341,7 @@ export function createCity(kit, tex, rnd) {
       const col = look.cols[(i + off) % look.cols.length];
       for (let f = 0; f < floors; f++) {
         const mod = col === 'jaali' || rnd() > 0.06 ? col : look.cols[0];
-        put(mod, fx, Y0 + f * FLOOR, zAt(i), ry, look, { sx, seed: seed0 * 17 + i * 0.731 + f * 0.377, room: mod === 'jaali' ? ROOMS.stairs : undefined });
+        put(mod, fx, Y0 + f * FLOOR, zAt(i), ry, look, { sx, seed: seed0 * 17 + i * 0.731 + f * 0.377, room: mod === 'jaali' ? ROOMS.stairs : undefined, cell: f < 30 ? i + f * 8 : undefined });
       }
       if (roof) put(look.style.includes('brick') ? 'cornice' : 'parapet', fx, H, zAt(i), ry, look, { sx });
     }
@@ -288,8 +362,9 @@ export function createCity(kit, tex, rnd) {
       }
       for (const cx of [-1, 1]) if (!glass) for (let f = 0; f < floors; f++) put('corner', x + (cx * w) / 2, Y0 + f * FLOOR, zz, 0, look);
     }
-    solids.push({ x, y: H / 2, z, w: w - 1.2, h: H, d: d - 1.2, look });
+    put('core', x, H / 2, z, 0, look, { sx: w - 1.2, sy: H, sz: d - 1.2 });
     if (roof && gear) roofGear(x, H, z, w, d, look, side);
+    group = null;
     return { H, fx, bays, floors, look, zAt, x, z, w, d, side };
   }
 
@@ -306,20 +381,21 @@ export function createCity(kit, tex, rnd) {
   /** Any geometry, finished in the same weathered materials. part: see the id list in the shader (1 trim, 2 frame, 12 metal...). */
   function solid(geometry, { part = 1, ex = 0, wall = 2, trim = 2, tint = '#ffffff', frame = 0, ao = 1, seed = 0.37 } = {}) {
     const n = geometry.attributes.position.count;
-    const a = new Float32Array(n * 4);
-    for (let i = 0; i < n; i++) a.set([ao, part / 255, ex, 0], i * 4);
-    geometry.setAttribute('aPart', new THREE.BufferAttribute(a, 4));
-    geometry.setAttribute('uv_', geometry.attributes.uv && geometry.attributes.uv.count === n ? geometry.attributes.uv : new THREE.BufferAttribute(new Float32Array(n * 2).fill(0.5), 2));
-    if (!geometry.index) geometry.setIndex([...Array(n).keys()]);
-    geometry.computeBoundingSphere();
-    geometry.computeBoundingBox();
     const t = lin(tint);
-    const mesh = instanced(geometry, near, [{ m: new THREE.Matrix4(), a: [wall, trim, seed, 0], b: [t.r, t.g, t.b, 0], c: [0, 1, frame, 0] }], [['aA', 4, (i) => i.a], ['aB', 4, (i) => i.b], ['aC', 4, (i) => i.c], ['aFloorH', 1, () => FLOOR]]);
-    mesh.castShadow = true;
+    const fill = (vals) => { const a = new Float32Array(n * vals.length); for (let i = 0; i < n; i++) a.set(vals, i * vals.length); return new THREE.BufferAttribute(a, vals.length); };
+    const uv = geometry.attributes.uv && geometry.attributes.uv.count === n ? geometry.attributes.uv : fill([0.5, 0.5]);
+    for (const k of Object.keys(geometry.attributes)) if (k !== 'position' && k !== 'normal') geometry.deleteAttribute(k);
+    geometry.setAttribute('uv_', uv);
+    geometry.setAttribute('aPart', fill([ao, part / 255, ex, 0]));
+    geometry.setAttribute('aA', fill([wall, trim, seed, 0]));
+    geometry.setAttribute('aB', fill([t.r, t.g, t.b, 0]));
+    geometry.setAttribute('aC', fill([0, 0, frame, 0]));
+    geometry.setAttribute('aFloorH', fill([FLOOR]));
+    const mesh = new THREE.Mesh(geometry, near);
+    mesh.castShadow = mesh.receiveShadow = true;
     return mesh;
   }
 
-  const solids = [];
   const towers = [];
   function distant({ x, z, w, d, h, style = pick(['stucco', 'concrete', 'ribbon', 'glass', 'plaster', 'glass']), lit = 0.34 + rnd() * 0.2 }) {
     const st = STYLES[style];
@@ -345,57 +421,123 @@ export function createCity(kit, tex, rnd) {
     return mesh;
   }
 
-  const lodPairs = [];
+  /* Everything detailed is drawn from one list per module, refilled from the buildings around the camera. */
+  const lists = [];
+  let block = null;
+  let blockMirror = null;
+  let blockAll = null;
   let stats = null;
   function build(scene) {
-    let instances = 0;
-    let tris = 0;
-    const attrs = (geo, name) => [['aA', 4, (i) => i.a], ['aB', 4, (i) => i.b], ['aC', 4, (i) => i.c], ['aFloorH', 1, () => (/shop|shutter|lobby|gwall/.test(name) ? GROUND : FLOOR)]];
-    for (const b of buckets.values()) {
-      const hi = instanced(geos.get(b.module), near, b.items, attrs(null, b.module));
-      instances += b.items.length;
-      tris += (geos.get(b.module).index.count / 3) * b.items.length;
-      const cz = CITY.ROAD_Z0 + 44 - (b.chunk + 0.5) * CH;
-      const lg = geos.get(`${b.module}_l`);
-      scene.add(hi);
-      if (lg) {
-        const lo = instanced(lg, near, b.items, attrs(null, b.module));
-        scene.add(lo);
-        lodPairs.push({ hi, lo, z: cz, near: null });
-      }
-      hi.name = lg ? 'hi' : 'solid';
-    }
-    // building cores and roofs, behind the facade modules
+    groups.sort((a, b) => b.z - a.z);
     const box = new THREE.BoxGeometry(1, 1, 1);
-    const part = new Float32Array(box.attributes.position.count * 4);
-    for (let i = 0; i < part.length; i += 4) { part[i] = 0.75; part[i + 1] = 0; part[i + 2] = 0; }
-    box.setAttribute('aPart', new THREE.BufferAttribute(part, 4));
-    box.setAttribute('uv_', box.getAttribute('uv'));
-    const cores = new Map();
-    solids.forEach((s) => { const k = chunkOf(s.z); if (!cores.has(k)) cores.set(k, []); cores.get(k).push({ m: new THREE.Matrix4().compose(new THREE.Vector3(s.x, s.y, s.z), new THREE.Quaternion(), new THREE.Vector3(s.w, s.h, s.d)), a: [s.look.wall, s.look.trim, 0.3, 0], b: [s.look.tint.r, s.look.tint.g, s.look.tint.b, 0], c: [0, 1, 0, 0] }); });
-    for (const items of cores.values()) scene.add(instanced(box, near, items, attrs(null, 'core')));
-    if (towers.length) {
-      const groups = [[], []];
-      towers.forEach((t) => groups[Math.abs(t.x) > 75 || t.z < CITY.ROAD_Z1 - 60 ? 1 : 0].push({ m: new THREE.Matrix4().compose(new THREE.Vector3(t.x, t.h / 2, t.z), new THREE.Quaternion(), new THREE.Vector3(t.w, t.h, t.d)), a: t.a, b: [t.t.r, t.t.g, t.t.b, t.lit] }));
-      groups.forEach((g, i) => { if (!g.length) return; const m = instanced(new THREE.BoxGeometry(1, 1, 1), far, g, [['aA', 4, (k) => k.a], ['aB', 4, (k) => k.b]]); m.name = 'distant'; scene.add(m); void i; });
+    const n = box.attributes.position.count;
+    const part = new Float32Array(n * 4);
+    for (let i = 0; i < n; i++) part[i * 4] = 0.75;
+    const core = new THREE.BufferGeometry();
+    core.setIndex(box.index);
+    for (const k of ['position', 'normal']) core.setAttribute(k, box.attributes[k]);
+    core.setAttribute('uv_', box.attributes.uv);
+    core.setAttribute('aPart', new THREE.BufferAttribute(part, 4));
+    geos.set('core', core);
+
+    const by = new Map();
+    groups.forEach((g, gi) => g.parts.forEach((p) => { if (!by.has(p.module)) by.set(p.module, []); by.get(p.module).push([gi, p]); }));
+    let instances = 0;
+    for (const [name, items] of by) {
+      const N = items.length;
+      instances += N;
+      const src = { m: new Float32Array(N * 16), a: new Float32Array(N * 4), b: new Float32Array(N * 4), c: new Float32Array(N * 4), start: new Uint32Array(groups.length + 1) };
+      items.forEach(([, p], i) => { src.m.set(p.m, i * 16); src.a.set(p.a, i * 4); src.b.set(p.b, i * 4); src.c.set(p.c, i * 4); });
+      let k = 0;
+      for (let gi = 0; gi <= groups.length; gi++) { while (k < N && items[k][0] < gi) k++; src.start[gi] = k; }
+      const geo = geos.get(name);
+      const g = new THREE.InstancedBufferGeometry();
+      g.index = geo.index;
+      for (const key of Object.keys(geo.attributes)) g.setAttribute(key, geo.attributes[key]);
+      const dyn = (size) => new THREE.InstancedBufferAttribute(new Float32Array(N * size), size).setUsage(THREE.DynamicDrawUsage);
+      g.setAttribute('aA', dyn(4));
+      g.setAttribute('aB', dyn(4));
+      g.setAttribute('aC', dyn(4));
+      g.setAttribute('aFloorH', new THREE.InstancedBufferAttribute(new Float32Array(N).fill(/shop|shutter|lobby|gwall/.test(name) ? GROUND : FLOOR), 1));
+      const mesh = new THREE.InstancedMesh(g, near, N);
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.frustumCulled = false;
+      mesh.receiveShadow = true;
+      mesh.layers.set(MAIN_ONLY);
+      mesh.count = 0;
+      mesh.name = name;
+      scene.add(mesh);
+      lists.push({ mesh, src, roof: /tank|hvac|stairhead|mast|parapet|cornice/.test(name) });
     }
-    buckets.clear();
-    stats = { instances, tris: Math.round(tris), draws: lodPairs.length };
+
+    // stand-in boxes and their window data
+    const boxes = groups.filter((g) => g.box);
+    const data = new Uint8Array(CELLS * boxes.length * 4);
+    boxes.forEach((g, i) => { data.set(g.cells, i * CELLS * 4); g.row = i; });
+    const dt = new THREE.DataTexture(data, CELLS, boxes.length, THREE.RGBAFormat);
+    dt.minFilter = dt.magFilter = THREE.NearestFilter;
+    dt.needsUpdate = true;
+    const bm = blockMaterial(tex, dt);
+    const attrs = [['aA', 4, (g) => [g.box.look.wall, g.box.look.trim, (g.row * 0.137) % 1, g.row]], ['aB', 4, (g) => [g.box.look.tint.r, g.box.look.tint.g, g.box.look.tint.b, g.box.look.lit]], ['aC', 4, (g) => [g.box.bays, g.box.floors, g.box.sx, g.box.y0]], ['aD', 4, (g) => [g.box.z, g.box.side, g.box.h + 0.95, g.box.look.frame]]];
+    boxes.forEach((g) => { const b = g.box; g.m = new THREE.Matrix4().compose(new THREE.Vector3(b.x, (b.h + 0.95) / 2, b.z), new THREE.Quaternion(), new THREE.Vector3(b.w, b.h + 0.95, b.d)); });
+    const make = () => { const m = instanced(box, bm, boxes, attrs); m.frustumCulled = false; scene.add(m); return m; };
+    block = make();
+    block.layers.set(MAIN_ONLY);
+    blockMirror = make();
+    blockMirror.layers.set(MIRROR_ONLY);
+    blockAll = boxes;
+
+    if (towers.length) {
+      const items = towers.map((t) => ({ m: new THREE.Matrix4().compose(new THREE.Vector3(t.x, t.h / 2, t.z), new THREE.Quaternion(), new THREE.Vector3(t.w, t.h, t.d)), a: t.a, b: [t.t.r, t.t.g, t.t.b, t.lit] }));
+      const m = instanced(new THREE.BoxGeometry(1, 1, 1), far, items, [['aA', 4, (k) => k.a], ['aB', 4, (k) => k.b]]);
+      m.frustumCulled = false;
+      m.name = 'distant';
+      scene.add(m);
+    }
+    groups.forEach((g) => { g.parts = null; g.cells = null; });
+    stats = { instances, buildings: boxes.length, modules: lists.length };
     return stats;
   }
 
-  /** Swap detailed and light modules by distance; the mirror always uses the light ones. */
-  function updateLOD(camZ, range = 70) {
-    for (const p of lodPairs) {
-      const n = Math.abs(p.z - camZ) < range + CH / 2;
-      if (n === p.near) continue;
-      p.near = n;
-      p.hi.visible = n;
-      p.hi.layers.set(MAIN_ONLY);
-      if (n) p.lo.layers.set(MIRROR_ONLY);
-      else p.lo.layers.set(0);
+  const hidden = new THREE.Matrix4().makeScale(0, 0, 0);
+  /** Refill the detailed lists with the buildings between ahead and behind metres of z. dir: -1 when looking down the road. */
+  function updateLOD(z, range = 70, dir = -1) {
+    const back = Math.min(range, 30);
+    const zHi = z + (dir < 0 ? back : range);
+    const zLo = z - (dir < 0 ? range : back);
+    const within = (hi, lo) => {
+      let a = 0;
+      while (a < groups.length && groups[a].z > hi + 9) a++;
+      let b = a;
+      while (b < groups.length && groups[b].z > lo - 9) b++;
+      return [a, b];
+    };
+    const [a, b] = within(zHi, zLo);
+    const [ra, rb] = within(zHi + 20, zLo - 40);
+    let drawn = 0;
+    for (const { mesh, src, roof } of lists) {
+      const i0 = src.start[roof ? ra : a];
+      const i1 = src.start[roof ? rb : b];
+      const n = i1 - i0;
+      mesh.count = n;
+      mesh.visible = n > 0;
+      if (!n) continue;
+      drawn += n;
+      const g = mesh.geometry.attributes;
+      for (const [attr, from, size] of [[mesh.instanceMatrix, src.m, 16], [g.aA, src.a, 4], [g.aB, src.b, 4], [g.aC, src.c, 4]]) {
+        attr.array.set(from.subarray(i0 * size, i1 * size));
+        attr.clearUpdateRanges?.();
+        attr.addUpdateRange?.(0, n * size);
+        attr.needsUpdate = true;
+      }
     }
+    for (const g of blockAll) {
+      const gi = groups.indexOf(g);
+      block.setMatrixAt(g.row, gi >= a && gi < b ? hidden : g.m);
+    }
+    block.instanceMatrix.needsUpdate = true;
+    return drawn;
   }
-  return { building, distant, solid, put, lookOf, build, updateLOD, materials: { near, far }, get stats() { return stats; }, FACE_X };
+  return { building, distant, solid, begin, put, end: () => (group = null), lookOf, build, updateLOD, materials: { near, far }, get stats() { return stats; }, FACE_X };
 }
 void U;

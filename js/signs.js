@@ -74,7 +74,14 @@ export function letters(text, { h = 1, maxWidth = 20, color = '#ffffff', power =
   g.translate(-(b.max.x + b.min.x) / 2, -cap / 2, 0);
   g.scale(s, s, 1);
   void tracking;
-  const m = new THREE.Mesh(g, [faceMaterial(color, power), returns]);
+  const m = new THREE.Group();
+  // faces and returns as separate meshes with one material each, so static signs can be merged later
+  g.groups.forEach((gr) => {
+    const part = new THREE.BufferGeometry();
+    for (const k of ['position', 'normal', 'uv']) { const at = g.attributes[k]; part.setAttribute(k, new THREE.BufferAttribute(at.array.slice(gr.start * at.itemSize, (gr.start + gr.count) * at.itemSize), at.itemSize)); }
+    m.add(new THREE.Mesh(part, gr.materialIndex === 0 ? faceMaterial(color, power) : returns));
+  });
+  g.dispose();
   m.userData.width = w * squeeze;
   m.userData.height = h * squeeze;
   return m;
@@ -129,13 +136,15 @@ export function truss(from, to, w, d, r = 0.05, bay = 1.1) {
 export function ledMaterial(map, { power = 1.5, pitch = 90, base = 0.004 } = {}) {
   const m = new THREE.MeshBasicMaterial({ map });
   m.userData.power = { value: power };
-  return patchMaterial(m, `led-${pitch}`, (sh) => {
+  return patchMaterial(m, 'led', (sh) => {
     sh.uniforms.uPower = m.userData.power;
+    sh.uniforms.uPitch = { value: pitch };
+    sh.uniforms.uBase = { value: base };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vLed;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvLed = position;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vLed; uniform float uPower; uniform float uWake;')
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vLed; uniform float uPower; uniform float uPitch; uniform float uBase; uniform float uWake;')
       .replace('#include <opaque_fragment>', `
-        { vec2 g = vLed.xy * ${pitch.toFixed(1)}; vec2 fw = fwidth( g ); float vis = 1.0 - smoothstep( 0.18, 0.5, max( fw.x, fw.y ) ); vec2 c = fract( g ) - 0.5; float dotm = smoothstep( 0.46, 0.22, length( c ) ) * 1.9;
-          outgoingLight = outgoingLight * uPower * mix( 1.0, dotm, vis ) * mix( 0.1, 1.0, uWake ) + ${base.toFixed(3)}; }
+        { vec2 g = vLed.xy * uPitch; vec2 fw = fwidth( g ); float vis = 1.0 - smoothstep( 0.18, 0.5, max( fw.x, fw.y ) ); vec2 c = fract( g ) - 0.5; float dotm = smoothstep( 0.46, 0.22, length( c ) ) * 1.9;
+          outgoingLight = outgoingLight * uPower * mix( 1.0, dotm, vis ) * mix( 0.1, 1.0, uWake ) + uBase; }
         #include <opaque_fragment>`);
   });
 }
@@ -275,3 +284,55 @@ export function posterTexture({ title, sub, color, tag = null, w = 1024, h = 460
   });
 }
 void U;
+
+/* ---------------- static batching ---------------- */
+/**
+ * Merge everything that never moves: same material, same layer, same stretch of road → one mesh.
+ * Anything under an object marked userData.live is left alone.
+ */
+export function mergeStatic(scene, { stretch = 95 } = {}) {
+  scene.updateMatrixWorld(true);
+  const sets = new Map();
+  const visit = (o, live) => {
+    live = live || o.userData.live;
+    if (!live && o.isMesh && !o.isInstancedMesh && !o.isSkinnedMesh && o.visible && !Array.isArray(o.material) && !o.children.length && o.geometry.attributes.position) {
+      const c = o.geometry.boundingSphere || (o.geometry.computeBoundingSphere(), o.geometry.boundingSphere);
+      const z = c.center.clone().applyMatrix4(o.matrixWorld).z;
+      const sig = Object.keys(o.geometry.attributes).sort().join();
+      const key = [o.material.uuid, o.layers.mask, o.castShadow, o.receiveShadow, o.renderOrder, sig, Math.floor(z / stretch)].join('|');
+      if (!sets.has(key)) sets.set(key, []);
+      sets.get(key).push(o);
+    }
+    for (const c of o.children) visit(c, live);
+  };
+  visit(scene, false);
+  let before = 0;
+  let after = 0;
+  for (const list of sets.values()) {
+    before += list.length;
+    after++;
+    if (list.length < 2) continue;
+    const parts = list.map((o) => {
+      const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+      g.applyMatrix4(o.matrixWorld);
+      if (o.matrixWorld.determinant() < 0) {
+        for (const a of Object.values(g.attributes)) for (let i = 0; i < a.count; i += 3) for (let k = 0; k < a.itemSize; k++) { const t = a.array[i * a.itemSize + k]; a.array[i * a.itemSize + k] = a.array[(i + 2) * a.itemSize + k]; a.array[(i + 2) * a.itemSize + k] = t; }
+      }
+      g.morphAttributes = {};
+      return g;
+    });
+    const merged = mergeGeometries(parts);
+    if (!merged) continue;
+    const f = list[0];
+    const m = new THREE.Mesh(merged, f.material);
+    m.layers.mask = f.layers.mask;
+    m.castShadow = f.castShadow;
+    m.receiveShadow = f.receiveShadow;
+    m.renderOrder = f.renderOrder;
+    merged.computeBoundingSphere();
+    scene.add(m);
+    list.forEach((o) => { o.removeFromParent(); o.geometry.dispose(); });
+    parts.forEach((g) => g.dispose());
+  }
+  return { before, after };
+}

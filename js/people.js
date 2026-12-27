@@ -118,20 +118,27 @@ export function createPeople(scene, assets, rnd, { crowd = 30, avoid = () => fal
   }
   for (const w of walkers) if (w.idle) w.yaw = w.side < 0 ? Math.PI / 2 + (rnd() - 0.5) * 1.6 : -Math.PI / 2 + (rnd() - 0.5) * 1.6;
 
-  function update(dt) {
+  let crowdOn = true;
+  /** camZ and dir limit the drawn crowd to the people the camera can see. */
+  function update(dt, camZ = 0, dir = -1) {
+    for (const g of groups) g.n = 0;
     for (const w of walkers) {
-      let y = CITY.KERB_H;
       if (!w.idle) {
         w.z += w.dir * w.v * dt;
         if (w.z > CITY.ROAD_Z0 - 2) w.dir = -1;
         if (w.z < CITY.ROAD_Z1 + 10) w.dir = 1;
         w.phase = (w.phase + (w.v / w.g.info.speed) * dt * 0.93) % 1;
-        const c = CITY.CROSS.find((cz) => Math.abs(cz - w.z) < CITY.CROSS_HALF);
-        if (c !== undefined) y = Math.min(CITY.KERB_H, Math.max(0, (Math.abs(c - w.z) - CITY.CROSS_HALF + 0.35) * 0.45));
       }
-      place(w.g, w.i, w.x, y, w.z, w.idle ? w.yaw : w.dir > 0 ? 0 : Math.PI, w.s, w.phase, 0.147, w.idle ? 0 : 1, 0);
+      const ahead = (w.z - camZ) * dir;
+      if (!crowdOn || ahead < -9 || ahead > 110) continue;
+      let y = CITY.KERB_H;
+      const c = CITY.CROSS.find((cz) => Math.abs(cz - w.z) < CITY.CROSS_HALF);
+      if (c !== undefined) y = Math.min(CITY.KERB_H, Math.max(0, (Math.abs(c - w.z) - CITY.CROSS_HALF + 0.35) * 0.45));
+      place(w.g, w.g.n++, w.x, y, w.z, w.idle ? w.yaw : w.dir > 0 ? 0 : Math.PI, w.s, w.phase, 0.147, w.idle ? 0 : 1, 0);
     }
     for (const g of groups) {
+      g.mesh.count = g.n;
+      g.mesh.visible = g.n > 0;
       g.mesh.instanceMatrix.needsUpdate = true;
       g.anim.needsUpdate = true;
     }
@@ -145,5 +152,5 @@ export function createPeople(scene, assets, rnd, { crowd = 30, avoid = () => fal
     }
   }
   update(0);
-  return { driver, update, walkers, setCrowd(on) { groups.forEach((g) => (g.mesh.visible = on)); } };
+  return { driver, update, walkers, setCrowd(on) { crowdOn = on; } };
 }

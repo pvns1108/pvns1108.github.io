@@ -337,9 +337,10 @@ export function buildSpillMap() {
 }
 
 /* ---------------- measured street light: average of small cube captures ---------------- */
-export function captureStreetSH(renderer, scene, points, { size = 24, blend = 1 } = {}) {
+export function captureStreetSH(renderer, scene, points, { size = 24, blend = 1, layers = [] } = {}) {
   const rt = new THREE.WebGLCubeRenderTarget(size, { type: THREE.HalfFloatType });
   const cc = new THREE.CubeCamera(0.4, 900, rt);
+  cc.children.forEach((c) => layers.forEach((l) => c.layers.enable(l)));
   const out = Array.from({ length: 9 }, () => new THREE.Vector3());
   const buf = new Uint16Array(size * size * 4);
   const f = THREE.DataUtils.fromHalfFloat;

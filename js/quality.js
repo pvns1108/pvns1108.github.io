@@ -13,6 +13,8 @@ export const LEVELS = [
   { name: 'minimum', cap: 1, scale: 0.55, taa: 0, msaa: 0, ao: 0, scatter: 0, motion: 0, bloom: 0, dof: 0, mirror: 0, cube: 0, shadows: 0, lod: 0, crowd: 0 },
 ];
 export const LOW = 6; // first level of "low graphics"
+// Slowest acceptable frame (ms) at each level. High levels aim for 50+ fps; weak devices keep a nicer picture at about 30.
+const LIMIT = [21.5, 21.5, 21.5, 22, 24, 28, 36, 42, 999];
 
 /** First guess from the GPU's name; measurements correct it within a couple of seconds. */
 export function guessLevel(renderer, { coarse = false } = {}) {
@@ -60,14 +62,14 @@ export function createGovernor({ start, min = 0, max = LEVELS.length - 1, apply 
       if (skip > 0) { skip--; return; }
       frames.push(ms);
       // very slow frames need no long average to act on
-      const slow = frames.length >= 6 && frames.every((f) => f > 60);
+      const slow = frames.length >= 6 && frames.every((f) => f > 75);
       if (frames.length < 45 && !slow) return;
       const s = [...frames].sort((a, b) => a - b);
       const med = s[s.length >> 1];
       frames = [];
-      if (med > 21.5 && level < hi) {
+      if (med > LIMIT[level] && level < hi) {
         tried.add(level);
-        set(level + (med > 60 ? 3 : med > 34 ? 2 : 1), `slow ${med.toFixed(1)}ms`);
+        set(level + (med > LIMIT[level] * 2.6 ? 3 : med > LIMIT[level] * 1.6 ? 2 : 1), `slow ${med.toFixed(1)}ms`);
       } else if (med < 17.6) {
         steady++;
         // there may be headroom: try one level up, once, and come back if it does not hold

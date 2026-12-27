@@ -9,6 +9,7 @@ import { createProps } from './props.js';
 import { createPeople } from './people.js';
 import { createTraffic, mirrorCar, vehicleMaterial, codeGeometry } from './traffic.js';
 import { buildSportsCar, carCube } from './car.js';
+import { mergeStatic } from './signs.js';
 
 const PEOPLE = ['driver', 'm15', 'm17', 'f06', 'f03', 'm11'];
 
@@ -19,8 +20,8 @@ export async function loadWorldAssets(renderer, { lite = false } = {}) {
   const aniso = Math.min(lite ? 2 : 8, renderer.capabilities.getMaxAnisotropy());
   const size = lite ? 512 : 1024;
   const people = lite ? PEOPLE.slice(0, 4) : PEOPLE;
-  const [car, carMid, carFar, kit, props, trees, peoplePack, tex, wallA, wallN, faces] = await Promise.all([
-    loadPack('car.json'), loadPack('car_mid.json'), loadPack('car_far.json'), loadPack('kit.json'), loadPack('props.json'), loadPack('trees.json'), loadPack('people.json'),
+  const [car, carMid, carFar, carTiny, kit, props, trees, peoplePack, tex, wallA, wallN, faces] = await Promise.all([
+    loadPack('car.json'), loadPack('car_mid.json'), loadPack('car_far.json'), loadPack('car_tiny.json'), loadPack('kit.json'), loadPack('props.json'), loadPack('trees.json'), loadPack('people.json'),
     Promise.all([
       t('sky', { ...data, mip: false }), t('car_ao', { ...data, repeat: false }), t('car_tread_n', data), t('asphalt', { aniso }), t('asphalt_n', { ...data, aniso }), t('asphalt2_n', { ...data, aniso }), t('paver', { aniso }), t('paver_n', { ...data, aniso }),
       t('concrete_n', data), t('rooms', { ...data, repeat: false, aniso: 2 }), t('signs', { repeat: false, aniso }), t('leaves', { repeat: false, aniso: 2 }), t('bark', { aniso: 2 }), t('bark_n', data), t('grass', { aniso: 4 }),
@@ -31,7 +32,7 @@ export async function loadWorldAssets(renderer, { lite = false } = {}) {
   const [sky, carAO, tread, asphalt, asphaltN, crackN, paver, paverN, concreteN, rooms, signs, leaves, bark, barkN, grass] = tex;
   tread.repeat.set(1, 4);
   return {
-    packs: { car, carMid, carFar, kit, props, trees, people: peoplePack },
+    packs: { car, carMid, carFar, carTiny, kit, props, trees, people: peoplePack },
     tex: { sky, carAO, tread, asphalt, asphaltN, crackN, paver, paverN, concreteN, rooms, signs, leaves, bark, barkN, grass, wallA, wallN, noise: noiseTexture() },
     faces: Object.fromEntries(people.map((n, i) => [n, faces[i]])),
   };
@@ -57,8 +58,14 @@ export function createWorld({ renderer, scene, assets, rnd, aniso = 8 }) {
   const ghost = mirrorCar(midGeo, '#a3060f');
   hero.body.add(ghost);
   hero.ghost = ghost;
+  hero.group.userData.live = true;
   scene.add(hero.group);
 
+  // Hide the bodywork but never the car's lights: a change in the number of lights would recompile every shader.
+  const showCar = (v) => {
+    hero.body.visible = v;
+    hero.wheels.forEach((w) => (w.pivot.visible = v));
+  };
   /** A parked car in any colour (the light body, lamps off). */
   function makeCar(paint) {
     const m = vehicleMaterial();
@@ -163,11 +170,12 @@ export function createWorld({ renderer, scene, assets, rnd, aniso = 8 }) {
   let cableMesh = null;
   function finish({ crowd = 30 } = {}) {
     fill();
-    const stats = city.build(scene);
+    const merged = mergeStatic(scene); // before the moving lists are added
+    const stats = { ...city.build(scene), merged };
     const spans = props.furnish((side, z, what) => isReserved(side, z - 3, z + 3) && what !== 'lamp');
     props.build();
     cableMesh = props.cables(spans);
-    traffic = createTraffic(scene, packs.carFar.meshes.get('car').geometry, rnd);
+    traffic = createTraffic(scene, packs.carFar.meshes.get('car').geometry, packs.carTiny.meshes.get('car').geometry, rnd);
     people = createPeople(scene, { pack: packs.people, textures: faces }, rnd, { crowd, avoid: () => false });
     buildSpillMap();
     return stats;
@@ -177,15 +185,14 @@ export function createWorld({ renderer, scene, assets, rnd, aniso = 8 }) {
   let envTarget = null;
   const pmrem = new THREE.PMREMGenerator(renderer);
   function captureEnvironment(z = -20, { size = 256 } = {}) {
-    const vis = hero.group.visible;
-    hero.group.visible = false;
+    showCar(false);
     const wasOn = mirror.enabled;
     mirror.set(false);
     const tone = renderer.toneMapping;
     renderer.toneMapping = THREE.NoToneMapping;
     renderer.shadowMap.needsUpdate = true;
     const pts = [[0, 2.2, z], [0, 2.2, z - 70], [0, 2.2, z - 170]];
-    const ok = captureStreetSH(renderer, scene, pts);
+    const ok = captureStreetSH(renderer, scene, pts, { layers: [MAIN_ONLY] });
     const rt = new THREE.WebGLCubeRenderTarget(size, { type: THREE.HalfFloatType });
     const cc = new THREE.CubeCamera(0.5, 900, rt);
     cc.position.set(0, 7, z);
@@ -196,10 +203,10 @@ export function createWorld({ renderer, scene, assets, rnd, aniso = 8 }) {
     envTarget = next;
     scene.environment = next.texture;
     rt.dispose();
-    if (ok) captureStreetSH(renderer, scene, pts); // second bounce
+    if (ok) captureStreetSH(renderer, scene, pts, { layers: [MAIN_ONLY] }); // second bounce
     renderer.toneMapping = tone;
     mirror.set(wasOn);
-    hero.group.visible = vis;
+    showCar(true);
     return ok;
   }
 
@@ -229,8 +236,7 @@ export function createWorld({ renderer, scene, assets, rnd, aniso = 8 }) {
     if (cubeCam.coordinateSystem !== renderer.coordinateSystem) { cubeCam.coordinateSystem = renderer.coordinateSystem; cubeCam.updateCoordinateSystem(); }
     cubeCam.position.copy(hero.group.position).setY(0.95);
     cubeCam.updateMatrixWorld();
-    const vis = hero.group.visible;
-    hero.group.visible = false;
+    ghost.visible = false;
     const wasOn = mirror.enabled;
     mirror.set(false);
     const need = renderer.shadowMap.needsUpdate;
@@ -245,7 +251,7 @@ export function createWorld({ renderer, scene, assets, rnd, aniso = 8 }) {
     renderer.setRenderTarget(prev);
     renderer.shadowMap.needsUpdate = need;
     mirror.set(wasOn);
-    hero.group.visible = vis;
+    ghost.visible = true;
   }
 
   return {
@@ -253,9 +259,9 @@ export function createWorld({ renderer, scene, assets, rnd, aniso = 8 }) {
     get people() { return people; },
     get traffic() { return traffic; },
     get cables() { return cableMesh; },
-    updateLOD(z, range) {
-      city.updateLOD(z, range);
-      props.updateLOD(z, range * 0.9);
+    updateLOD(z, range, dir = -1) {
+      city.updateLOD(z, range, dir);
+      props.updateLOD(z, Math.min(range * 0.85, 70), dir);
     },
   };
 }

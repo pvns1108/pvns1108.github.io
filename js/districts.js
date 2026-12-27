@@ -29,6 +29,7 @@ export function buildDistricts({ scene, city, props, reserve, makeCar, assets, r
     m.visible = false;
     m.updateMatrixWorld();
     m.userData.pick = data;
+    m.userData.live = true;
     pickables.push(m);
     scene.add(m);
     return m;
@@ -194,6 +195,7 @@ export function buildDistricts({ scene, city, props, reserve, makeCar, assets, r
   function beacon(x, y, z, period = 1.7, offset = 0) {
     const m = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), new THREE.MeshBasicMaterial({ color: '#ff0000' }));
     m.position.set(x, y, z);
+    m.userData.live = true;
     scene.add(m);
     animated.push((t) => m.material.color.setRGB(1, 0.05, 0.03).multiplyScalar((t + offset) % period < period * 0.35 ? 26 : 0.15));
   }
@@ -558,14 +560,16 @@ export function buildDistricts({ scene, city, props, reserve, makeCar, assets, r
         cx = side * (face + R);
         const lk = city.lookOf('glass', { lit: 0.62 });
         const floors = 6;
+        city.begin(lz, { x: cx, z: lz, w: 12.4, d: 12.4, h: 4.2 + floors * 3.3, bays: 3, floors, sx: 1.15, y0: 4.2, side, look: lk });
         for (let k = 0; k < 12; k++) {
           const a = (k / 12) * Math.PI * 2;
           const px = cx + Math.sin(a) * R;
           const pz = lz + Math.cos(a) * R;
-          city.put(k % 3 === 0 ? 'lobby' : 'shop_c', px, 0, pz, a, lk, { room: k % 3 === 0 ? ROOMS.stairs : ROOMS.electro, lit: 1, sign: 33 });
-          for (let f = 0; f < floors; f++) city.put('cw_a', px, 4.2 + f * 3.3, pz, a, lk);
+          city.put(k % 3 === 0 ? 'lobby' : 'shop_c', px, 0, pz, a, lk, { room: k % 3 === 0 ? ROOMS.stairs : ROOMS.electro, lit: 1, sign: 33, cell: k < 3 ? 240 + k : undefined });
+          for (let f = 0; f < floors; f++) city.put('cw_a', px, 4.2 + f * 3.3, pz, a, lk, { cell: k < 3 ? k + f * 8 : undefined });
           city.put('parapet', px, 4.2 + floors * 3.3, pz, a, lk);
         }
+        city.end();
         top = 4.2 + floors * 3.3;
         const core = city.solid(new THREE.CylinderGeometry(6.5, 6.5, top, 12), { part: 1, trim: 2, tint: '#8f9296' });
         core.position.set(cx, top / 2, lz);
@@ -579,6 +583,7 @@ export function buildDistricts({ scene, city, props, reserve, makeCar, assets, r
         used[side].push([lz - 7.2, lz + 7.2]);
       }
       const g = new THREE.Group();
+      g.userData.live = true;
       (emblems[p.id] || emblems.caselink)(g, top, d.color, side);
       g.position.set(cx, 0, lz);
       scene.add(g);
@@ -631,6 +636,7 @@ export function buildDistricts({ scene, city, props, reserve, makeCar, assets, r
     const prof = [[0, 0], [1.55, 0], [1.6, 0.14], [1.5, 0.3], [0.95, 0.46], [0.5, 0.9], [0.34, 1.6], [0.3, 2.5], [0.42, 2.9], [0.3, 3.1], [0.52, 3.35], [1.25, 3.85], [1.85, 4.7], [2.16, 5.9], [2.24, 7.0], [2.34, 7.12], [2.3, 7.24], [2.16, 7.2], [2.06, 6.6], [1.74, 5.1], [1.1, 4.2], [0, 3.95]].map(([x, y]) => new THREE.Vector2(x, y));
     const gold = new THREE.MeshPhysicalMaterial({ color: '#c98a2b', metalness: 1, roughness: 0.2, clearcoat: 0.4, clearcoatRoughness: 0.1, envMapIntensity: 1.25 });
     const cup = new THREE.Group();
+    cup.userData.live = true;
     const bowl = new THREE.Mesh(new THREE.LatheGeometry(prof, 72), gold);
     bowl.castShadow = true;
     cup.add(bowl);

@@ -432,7 +432,9 @@ body.panel-open .tour-controls, body.panel-open .prompt { display: none; }
 .keys dt { white-space: nowrap; color: var(--muted); }
 .keys dd { margin: 0; font-size: .94rem; }
 .help-note { color: var(--muted); font-size: .9rem; }
-.help-note.credits { font-size: .78rem; line-height: 1.5; opacity: .8; }
+.help-note.credits { font-size: .8rem; line-height: 1.5; }
+.help-note.credits summary { cursor: pointer; font: 600 .82rem var(--font-label); letter-spacing: .1em; text-transform: uppercase; }
+.help-note.credits ul { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 4px; }
 .help-note a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .help-card .pill-btn { justify-self: start; }
 
