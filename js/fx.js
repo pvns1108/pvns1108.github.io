@@ -5,73 +5,154 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
+
+// 9. Camera motion blur: rebuild each pixel's world position from depth, reproject it with
+//    last frame's camera, and blur along the screen-space velocity.
+class MotionBlurPass extends Pass {
+  constructor(camera) {
+    super();
+    this.camera = camera;
+    this.needsSwap = true;
+    this.strength = 0;
+    this.prevVP = new THREE.Matrix4();
+    this.curVP = new THREE.Matrix4();
+    this.inv = new THREE.Matrix4();
+    this.reset = true;
+    this.material = new THREE.ShaderMaterial({
+      uniforms: {
+        tColor: { value: null },
+        tDepth: { value: null },
+        uInvVP: { value: new THREE.Matrix4() },
+        uPrevVP: { value: new THREE.Matrix4() },
+        uStrength: { value: 0 },
+        uMax: { value: 0.045 },
+      },
+      vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
+      fragmentShader: `
+        uniform sampler2D tColor; uniform sampler2D tDepth; uniform mat4 uInvVP; uniform mat4 uPrevVP;
+        uniform float uStrength; uniform float uMax; varying vec2 vUv;
+        void main(){
+          vec4 base = texture2D(tColor, vUv);
+          if (uStrength < 0.001) { gl_FragColor = base; return; }
+          float z = texture2D(tDepth, vUv).x;
+          vec4 ndc = vec4(vUv * 2.0 - 1.0, z * 2.0 - 1.0, 1.0);
+          vec4 wp = uInvVP * ndc; wp /= wp.w;
+          vec4 prev = uPrevVP * wp;
+          vec2 prevUv = prev.xy / prev.w * 0.5 + 0.5;
+          vec2 vel = (vUv - prevUv) * uStrength;
+          float len = length(vel);
+          if (len > uMax) vel *= uMax / len;
+          vec3 acc = base.rgb; float n = 1.0;
+          for (int i = 1; i <= 10; i++) {
+            float t = float(i) / 10.0 - 0.5;
+            acc += texture2D(tColor, vUv + vel * t).rgb; n += 1.0;
+          }
+          gl_FragColor = vec4(acc / n, base.a);
+        }`,
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.fsQuad = new FullScreenQuad(this.material);
+  }
+  render(renderer, writeBuffer, readBuffer) {
+    const cam = this.camera;
+    cam.updateMatrixWorld();
+    this.curVP.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    if (this.reset) {
+      this.prevVP.copy(this.curVP);
+      this.reset = false;
+    }
+    const u = this.material.uniforms;
+    u.tColor.value = readBuffer.texture;
+    u.tDepth.value = readBuffer.depthTexture;
+    u.uInvVP.value.copy(this.inv.copy(this.curVP).invert());
+    u.uPrevVP.value.copy(this.prevVP);
+    u.uStrength.value = readBuffer.depthTexture ? this.strength : 0;
+    renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
+    this.fsQuad.render(renderer);
+    this.prevVP.copy(this.curVP);
+  }
+  dispose() {
+    this.material.dispose();
+    this.fsQuad.dispose();
+  }
+}
 
 // Cinematic finishing pass, applied after tone mapping:
-// speed-driven radial blur, chromatic aberration, teal/orange grade, vignette, grain.
+// 10. colour grading through a 3D film LUT, plus boost warp, chromatic aberration, vignette, grain.
 const FinishShader = {
   uniforms: {
     tDiffuse: { value: null },
+    tLut: { value: null },
+    uLutMix: { value: 1 },
     uTime: { value: 0 },
-    uSpeed: { value: 0 },
     uBoost: { value: 0 },
-    uGrain: { value: 0.035 },
+    uGrain: { value: 0.03 },
     uVignette: { value: 1.0 },
   },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: `
-    uniform sampler2D tDiffuse; uniform float uTime; uniform float uSpeed; uniform float uBoost;
-    uniform float uGrain; uniform float uVignette; varying vec2 vUv;
+    precision highp sampler3D;
+    uniform sampler2D tDiffuse; uniform sampler3D tLut; uniform float uLutMix;
+    uniform float uTime; uniform float uBoost; uniform float uGrain; uniform float uVignette; varying vec2 vUv;
     float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
     void main(){
       vec2 c = vUv - 0.5;
       float d = length(c);
-      float blur = (uSpeed * 0.018 + uBoost * 0.03) * smoothstep(0.15, 0.75, d);
+      float warp = uBoost * 0.028 * smoothstep(0.2, 0.75, d);
+      float ca = (0.0012 + uBoost * 0.004) * d;
       vec3 col = vec3(0.0);
-      float total = 0.0;
-      for (int i = 0; i < 8; i++) {
-        float t = float(i) / 7.0;
-        vec2 uv = vUv - c * blur * t;
-        float ca = (0.0015 + uBoost * 0.004) * d;
+      for (int i = 0; i < 6; i++) {
+        float t = float(i) / 5.0;
+        vec2 uv = vUv - c * warp * t;
         col.r += texture2D(tDiffuse, uv + c * ca).r;
         col.g += texture2D(tDiffuse, uv).g;
         col.b += texture2D(tDiffuse, uv - c * ca).b;
-        total += 1.0;
       }
-      col /= total;
-      // grade: cool shadows, warm highlights, gentle S-curve
-      float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      col = mix(col * vec3(0.92, 1.0, 1.08), col * vec3(1.06, 1.0, 0.93), smoothstep(0.25, 0.8, l));
-      col = mix(col, col * col * (3.0 - 2.0 * col), 0.35);
+      col /= 6.0;
+      vec3 s = clamp(col, 0.0, 1.0);
+      vec3 graded = texture(tLut, s * (31.0 / 32.0) + 0.5 / 32.0).rgb;
+      col = mix(col, graded, uLutMix);
       col *= 1.0 + uBoost * 0.08;
-      // vignette
-      col *= mix(1.0, smoothstep(0.85, 0.25, d), 0.55 * uVignette);
-      // grain
+      col *= mix(1.0, smoothstep(0.85, 0.22, d), 0.55 * uVignette);
       col += (hash(vUv * 1000.0 + uTime) - 0.5) * uGrain;
       gl_FragColor = vec4(col, 1.0);
     }`,
 };
 
-export function createPost(renderer, scene, camera, { quality = 'high' } = {}) {
+export function createPost(renderer, scene, camera, { quality = 'high', lut = null } = {}) {
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
   const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: quality === 'high' ? 4 : 0 });
+  rt.depthTexture = new THREE.DepthTexture(size.x, size.y);
+  rt.depthTexture.type = THREE.UnsignedIntType;
   const composer = new EffectComposer(renderer, rt);
   composer.addPass(new RenderPass(scene, camera));
-  const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), quality === 'high' ? 0.85 : 0.6, 0.6, 0.78);
+  const motion = new MotionBlurPass(camera);
+  composer.addPass(motion);
+  const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), quality === 'high' ? 0.8 : 0.6, 0.55, 0.8);
   composer.addPass(bloom);
   composer.addPass(new OutputPass());
   const finish = new ShaderPass(FinishShader);
+  finish.uniforms.tLut.value = lut;
+  finish.uniforms.uLutMix.value = lut ? 1 : 0;
   composer.addPass(finish);
   return {
     composer,
     bloom,
     finish,
+    motion,
     setSize(w, h) {
       composer.setSize(w, h);
+      motion.reset = true;
     },
-    render(dt, { speed = 0, boost = 0 } = {}) {
+    /** blur: 0..1 shutter for the motion blur. cut: true on a camera jump, so it does not smear. */
+    render(dt, { blur = 0, boost = 0, cut = false } = {}) {
       finish.uniforms.uTime.value = (finish.uniforms.uTime.value + dt) % 100;
-      finish.uniforms.uSpeed.value += (speed - finish.uniforms.uSpeed.value) * Math.min(1, dt * 4);
       finish.uniforms.uBoost.value += (boost - finish.uniforms.uBoost.value) * Math.min(1, dt * 5);
+      // keep the blur length tied to a 60 fps shutter whatever the real frame rate is
+      motion.strength = blur * Math.min(2, 1 / 60 / Math.max(dt, 1 / 240));
+      if (cut) motion.reset = true;
       composer.render(dt);
     },
   };
