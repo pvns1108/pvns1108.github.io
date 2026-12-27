@@ -66,7 +66,8 @@ renderer.setPixelRatio(pixelRatioFor(quality));
 renderer.setSize(innerWidth, innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.15;
+const STREET_EXPOSURE = 1.15;
+renderer.toneMappingExposure = STREET_EXPOSURE;
 // 3. Shadow mapping: soft PCF shadows from the moon (and the start-plaza key light),
 // updated once per frame and reused by the reflection pass.
 renderer.shadowMap.enabled = true;
@@ -76,7 +77,8 @@ renderer.shadowMap.autoUpdate = false;
 const scene = new THREE.Scene();
 const FOG_COLOR = new THREE.Color('#121a2d');
 scene.background = FOG_COLOR.clone();
-scene.fog = new THREE.FogExp2(FOG_COLOR, 0.0066);
+const STREET_FOG = 0.0066;
+scene.fog = new THREE.FogExp2(FOG_COLOR, STREET_FOG);
 
 const camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.1, 1400);
 camera.layers.enable(REFLECTION_LAYER_HIDE); // the main camera sees decals the mirror camera skips
@@ -91,6 +93,44 @@ const MAX_ANISO = renderer.capabilities.getMaxAnisotropy();
 
 // Post-processing (bloom, grade, speed blur). "High" graphics uses it; "low" renders directly.
 let post = null;
+// Graphics safety net. Stage 0: everything. 1: no motion blur (no depth texture).
+// 2: no post-processing. 3: low graphics. The page steps down if a frame reaches the screen black
+// or the GPU driver reports an error, so an incompatible effect can never blank the city.
+let gfxStage = 0;
+const health = { frames: 0, bad: 0, passed: 0, done: false };
+const probe = new Uint8Array(4);
+function checkFrameHealth() {
+  if (quality !== 'high') return;
+  health.frames++;
+  // frequent checks at the start and after each change, then an occasional one while driving
+  if (health.frames % (health.done ? 90 : 6)) return;
+  const gl = renderer.getContext();
+  const err = gl.getError();
+  renderer.setRenderTarget(null);
+  const w = gl.drawingBufferWidth;
+  const h = gl.drawingBufferHeight;
+  let lit = 0;
+  for (let i = 1; i <= 4; i++) {
+    for (let j = 1; j <= 3; j++) {
+      gl.readPixels(Math.floor((w * i) / 5), Math.floor((h * j) / 4), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, probe);
+      if (probe[0] + probe[1] + probe[2] > 6) lit++;
+    }
+  }
+  if (err !== gl.NO_ERROR || lit === 0) health.bad++;
+  else {
+    health.passed++;
+    health.bad = 0;
+  }
+  if (health.bad >= 2) {
+    console.warn(`PK City: graphics stage ${gfxStage} failed (${err !== gl.NO_ERROR ? 'GL error ' + err : 'black frame'}); stepping down`);
+    gfxStage++;
+    Object.assign(health, { frames: 0, bad: 0, passed: 0, done: false });
+    if (gfxStage >= 3) {
+      setQuality('low');
+      toast('Switched to low graphics for this device', 3000);
+    } else setQuality('high');
+  } else if (health.passed >= 3) health.done = true;
+}
 function setQuality(q) {
   quality = q;
   try {
@@ -98,7 +138,9 @@ function setQuality(q) {
   } catch {}
   renderer.setPixelRatio(pixelRatioFor(q));
   renderer.setSize(innerWidth, innerHeight);
-  post = q === 'high' ? createPost(renderer, scene, camera, { quality: q, lut: LUT }) : null;
+  const usePost = q === 'high' && gfxStage < 2;
+  post?.dispose();
+  post = usePost ? createPost(renderer, scene, camera, { quality: q, lut: LUT, motionBlur: gfxStage === 0 }) : null;
   post?.setSize(innerWidth, innerHeight);
   const hi = q === 'high';
   renderer.shadowMap.enabled = hi;
@@ -1997,11 +2039,20 @@ function playIntro() {
   cam.look.set(0, 0, -280);
   const tl = gsap.timeline({ onComplete: endIntro });
   // 5. the city wakes: windows then streetlights switch on during the aerial reveal
-  const wake = { w: 0.06, lamps: 0 };
+  // Start already readable (never a black screen): some windows lit, thin haze and extra exposure
+  // for the high aerial view, easing back to street-level values on the way down.
+  const wake = { w: 0.35, lamps: 0.25 };
+  const applyAerial = (k) => {
+    scene.fog.density = STREET_FOG * (1 - 0.62 * k);
+    renderer.toneMappingExposure = STREET_EXPOSURE * (1 + 1.1 * k);
+  };
+  const mood = { k: 1 };
   GFX.uWake.value = wake.w;
-  setLampWake(0);
-  tl.to(wake, { w: 1, duration: 4.2, ease: 'power1.in', onUpdate: () => (GFX.uWake.value = wake.w) }, 0.3)
-    .to(wake, { lamps: 1, duration: 3.2, ease: 'none', onUpdate: () => setLampWake(wake.lamps) }, 1.2);
+  setLampWake(wake.lamps);
+  applyAerial(1);
+  tl.to(wake, { w: 1, duration: 3, ease: 'power1.inOut', onUpdate: () => (GFX.uWake.value = wake.w) }, 0.2)
+    .to(wake, { lamps: 1, duration: 2.4, ease: 'none', onUpdate: () => setLampWake(wake.lamps) }, 0.3)
+    .to(mood, { k: 0, duration: 3.4, ease: 'sine.inOut', onUpdate: () => applyAerial(mood.k) }, 5.2);
   const titleMain = ui.cineTitle.querySelector('.cine-title-main');
   const rules = ui.cineTitle.querySelectorAll('.ct-rule');
   const eyebrow = ui.cineTitle.querySelector('.ct-eyebrow');
@@ -2048,6 +2099,8 @@ function endIntro() {
   introTl = null;
   GFX.uWake.value = 1;
   setLampWake(1);
+  scene.fog.density = STREET_FOG;
+  renderer.toneMappingExposure = STREET_EXPOSURE;
   cut = true;
   gsap.set([ui.cineTitle, ui.lowerThird, ui.cue], { opacity: 0 });
   ui.loader.hidden = true;
@@ -2496,6 +2549,7 @@ function frame(now) {
   if (post) post.render(dt, { blur: blurAmt, boost: car.boosting && !reducedMotion ? 1 : 0, cut: cut || jumped });
   else renderer.render(scene, camera);
   cut = false;
+  checkFrameHealth();
 }
 let frameNo = 0;
 let cut = false;
@@ -2596,7 +2650,7 @@ async function boot() {
     document.querySelectorAll('[data-action="close-classic"], .loader-actions [data-action]').forEach((b) => (b.hidden = false));
     progressLabel.textContent = 'The city is ready.';
   }
-  window.PK = { car, cam, renderer, scene, moon, GFX, reflection, setLampWake, get post() { return post; }, goTo, enterFree, enterTour, endIntro, get mode() { return mode; }, get intro() { return introTl; } };
+  window.PK = { car, cam, renderer, scene, moon, GFX, reflection, setLampWake, health, get gfxStage() { return gfxStage; }, get post() { return post; }, goTo, enterFree, enterTour, endIntro, get mode() { return mode; }, get intro() { return introTl; } };
 }
 
 boot().catch((err) => {

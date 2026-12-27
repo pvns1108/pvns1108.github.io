@@ -6,6 +6,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
+import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 
 // 9. Camera motion blur: rebuild each pixel's world position from depth, reproject it with
 //    last frame's camera, and blur along the screen-space velocity.
@@ -32,13 +33,19 @@ class MotionBlurPass extends Pass {
       fragmentShader: `
         uniform sampler2D tColor; uniform sampler2D tDepth; uniform mat4 uInvVP; uniform mat4 uPrevVP;
         uniform float uStrength; uniform float uMax; varying vec2 vUv;
+        // Drop invalid or runaway values: a single NaN pixel would be spread over the frame by bloom.
+        vec3 safe(vec3 c){
+          if (any(isnan(c)) || any(isinf(c))) return vec3(0.0);
+          return clamp(c, 0.0, 200.0);
+        }
         void main(){
-          vec4 base = texture2D(tColor, vUv);
+          vec4 base = vec4(safe(texture2D(tColor, vUv).rgb), 1.0);
           if (uStrength < 0.001) { gl_FragColor = base; return; }
           float z = texture2D(tDepth, vUv).x;
           vec4 ndc = vec4(vUv * 2.0 - 1.0, z * 2.0 - 1.0, 1.0);
           vec4 wp = uInvVP * ndc; wp /= wp.w;
           vec4 prev = uPrevVP * wp;
+          if (!(prev.w > 0.0001)) { gl_FragColor = base; return; }
           vec2 prevUv = prev.xy / prev.w * 0.5 + 0.5;
           vec2 vel = (vUv - prevUv) * uStrength;
           float len = length(vel);
@@ -46,9 +53,9 @@ class MotionBlurPass extends Pass {
           vec3 acc = base.rgb; float n = 1.0;
           for (int i = 1; i <= 10; i++) {
             float t = float(i) / 10.0 - 0.5;
-            acc += texture2D(tColor, vUv + vel * t).rgb; n += 1.0;
+            acc += safe(texture2D(tColor, vUv + vel * t).rgb); n += 1.0;
           }
-          gl_FragColor = vec4(acc / n, base.a);
+          gl_FragColor = vec4(acc / n, 1.0);
         }`,
       depthTest: false,
       depthWrite: false,
@@ -115,24 +122,39 @@ const FinishShader = {
       vec3 graded = texture(tLut, s * (31.0 / 32.0) + 0.5 / 32.0).rgb;
       col = mix(col, graded, uLutMix);
       col *= 1.0 + uBoost * 0.08;
-      col *= mix(1.0, smoothstep(0.85, 0.22, d), 0.55 * uVignette);
+      col *= mix(1.0, 1.0 - smoothstep(0.22, 0.85, d), 0.55 * uVignette);
       col += (hash(vUv * 1000.0 + uTime) - 0.5) * uGrain;
       gl_FragColor = vec4(col, 1.0);
     }`,
 };
 
-export function createPost(renderer, scene, camera, { quality = 'high', lut = null } = {}) {
+/**
+ * motionBlur: true renders into a single-sample target with a depth texture (no multisample
+ * depth resolve, which some GPU drivers reject) and anti-aliases with SMAA instead.
+ * motionBlur: false keeps hardware MSAA and skips the depth texture entirely.
+ */
+export function createPost(renderer, scene, camera, { quality = 'high', lut = null, motionBlur = true } = {}) {
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
-  const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: quality === 'high' ? 4 : 0 });
-  rt.depthTexture = new THREE.DepthTexture(size.x, size.y);
-  rt.depthTexture.type = THREE.UnsignedIntType;
+  const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: motionBlur ? 0 : 4 });
+  if (motionBlur) {
+    rt.depthTexture = new THREE.DepthTexture(size.x, size.y);
+    rt.depthTexture.type = THREE.UnsignedIntType;
+  }
   const composer = new EffectComposer(renderer, rt);
+  if (motionBlur) {
+    // EffectComposer clones the target, and a cloned depth texture shares the same GPU texture.
+    // Give the second buffer its own, or motion blur would read the depth it is writing to.
+    const depth2 = new THREE.DepthTexture(size.x, size.y);
+    depth2.type = THREE.UnsignedIntType;
+    composer.renderTarget2.depthTexture = depth2;
+  }
   composer.addPass(new RenderPass(scene, camera));
-  const motion = new MotionBlurPass(camera);
+  const motion = new MotionBlurPass(camera); // without depth it only cleans invalid pixels
   composer.addPass(motion);
   const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), quality === 'high' ? 0.8 : 0.6, 0.55, 0.8);
   composer.addPass(bloom);
   composer.addPass(new OutputPass());
+  if (motionBlur) composer.addPass(new SMAAPass(size.x, size.y));
   const finish = new ShaderPass(FinishShader);
   finish.uniforms.tLut.value = lut;
   finish.uniforms.uLutMix.value = lut ? 1 : 0;
@@ -145,6 +167,12 @@ export function createPost(renderer, scene, camera, { quality = 'high', lut = nu
     setSize(w, h) {
       composer.setSize(w, h);
       motion.reset = true;
+    },
+    dispose() {
+      composer.passes.forEach((p) => p.dispose?.());
+      composer.renderTarget1.depthTexture?.dispose();
+      composer.renderTarget2.depthTexture?.dispose();
+      composer.dispose();
     },
     /** blur: 0..1 shutter for the motion blur. cut: true on a camera jump, so it does not smear. */
     render(dt, { blur = 0, boost = 0, cut = false } = {}) {

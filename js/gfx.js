@@ -548,7 +548,7 @@ export function addPlanarReflection(mat, refl) {
       .replace(
         '#include <opaque_fragment>',
         `{
-          vec2 ruv = vReflCoord.xy / vReflCoord.w;
+          vec2 ruv = vReflCoord.xy / max(vReflCoord.w, 0.0001);
           float wet = 1.0 - smoothstep(0.12, 0.62, roughnessFactor);
           ruv += (normal.xy) * 0.015;
           float spread = mix(1.5, 9.0, 1.0 - wet);
@@ -613,8 +613,8 @@ export function volumetricMaterial({ color = '#ffc98a', intensity = 0.5, dust = 
       ${NOISE}
       void main() {
         float facing = abs(dot(normalize(vN), normalize(vV)));
-        float body = pow(facing, 1.8);
-        float axial = mix(0.08, 1.0, pow(vH, 1.4));
+        float body = pow(clamp(facing, 0.0001, 1.0), 1.8);
+        float axial = mix(0.08, 1.0, pow(clamp(vH, 0.0001, 1.0), 1.4));
         float d = noise3(vW * 0.9 + vec3(0.0, -uTime * 0.35, uTime * 0.12));
         float d2 = noise3(vW * 2.7 + vec3(uTime * 0.2, 0.0, 0.0));
         float dust = mix(1.0, 0.55 + 0.6 * d + 0.25 * d2, uDust);

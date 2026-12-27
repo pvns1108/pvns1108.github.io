@@ -455,6 +455,8 @@ body.panel-open .tour-controls, body.panel-open .prompt { display: none; }
 .noscript { padding: 24px; }
 
 /* ---------- Responsive ---------- */
+/* the key hints need room beside the route bar; below this they live in the Controls panel */
+@media (max-width: 1500px) { .drive-hint { display: none; } }
 @media (max-width: 960px) {
   .tool-label { display: none; }
   .tool { padding: 0 11px; }
