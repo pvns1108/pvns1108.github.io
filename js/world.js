@@ -16,7 +16,7 @@ const PEOPLE = ['driver', 'm15', 'm17', 'f06', 'f03', 'm11'];
 /** lite: phones and weak GPUs get smaller texture arrays and the light car body. */
 export async function loadWorldAssets(renderer, { lite = false } = {}) {
   const data = { srgb: false };
-  const t = (n, o) => loadTexture(`${n}.webp`, o);
+  const t = (n, o) => loadTexture(`${n}.webp`, { half: lite && !/leaves|tread/.test(n), ...o });
   const aniso = Math.min(lite ? 2 : 8, renderer.capabilities.getMaxAnisotropy());
   const size = lite ? 512 : 1024;
   const people = lite ? PEOPLE.slice(0, 4) : PEOPLE;

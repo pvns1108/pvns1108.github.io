@@ -505,7 +505,9 @@ body.panel-open .tour-controls, body.panel-open .prompt { display: none; }
   .toast { top: auto; bottom: calc(240px + var(--inset-b)); }
   .dc-name { white-space: normal; font-size: 1.6rem; }
   .driver-card { bottom: calc(12vh + var(--inset-b)); }
-  .banner { top: calc(24vh + var(--inset-t)); }
+  .banner { top: calc(262px + var(--inset-t)); }
+  .banner-name { font-size: clamp(1.5rem, 8.2vw, 2.4rem); }
+  .banner-sub { font-size: .78rem; letter-spacing: .12em; }
   .route-stop { min-width: 0; padding: 7px 12px 8px; }
   .classic-grid, .classic-hero { grid-template-columns: minmax(0, 1fr); }
   .dc-photo { width: 64px; height: 64px; }

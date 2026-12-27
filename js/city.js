@@ -219,7 +219,7 @@ function blockMaterial(tex, data) {
           vec3 wall = texture( tWallA, vec3( w / WM[ int( vA.x + 0.5 ) ], vA.x ) ).rgb * vB.rgb * 1.35 * mix( 0.8, 1.14, nz.r ); float run = texture2D( tNoise, vec2( w.x / 3.3, w.y / 60.0 + vA.z ) ).b * 0.7 + 0.2; wall *= mix( 1.0, 0.62, smoothstep( 0.52, 0.86, run ) );
           dGlow = vec3( 0.0 ); dRough = 0.86; dAO = 1.0; dAlb = wall; if ( abs( n.y ) > 0.7 ) { dAlb = vec3( 0.1, 0.098, 0.094 ) * mix( 0.6, 1.2, nz.g ); return; }
           float along = front ? ( vWorld.z - vD.x ) * vD.y * -1.0 : w.x; vec2 cs = vec2( 3.6 * vC.z, 3.3 ); vec2 p = front ? vec2( - along / cs.x + vC.x * 0.5, ( vWorld.y - vC.w ) / cs.y ) : vec2( w.x / 3.6, ( vWorld.y - vC.w ) / cs.y ); vec2 c = floor( p ), f = fract( p ), aa = fwidth( p ) * 0.6 + 0.003;
-          if ( vWorld.y > vD.z - 0.06 ) { dAlb = mix( wall, vec3( 0.42, 0.4, 0.37 ), 0.5 ); return; }
+          if ( vWorld.y > vD.z - 0.95 ) { dAlb = vWorld.y > vD.z - 0.14 ? mix( wall, vec3( 0.42, 0.4, 0.37 ), 0.5 ) : wall * 0.92; return; }
           vec3 fr = vD.w < 0.5 ? vec3( 0.035 ) : vD.w < 1.5 ? vec3( 0.5 ) : vec3( 0.1, 0.062, 0.038 ); int row = int( vA.w + 0.5 );
           if ( vWorld.y < vC.w ) { // street level
             if ( ! front || vC.w < 2.0 ) { dAlb *= mix( 0.6, 1.0, smoothstep( 0.0, 1.4, vWorld.y ) ); return; }

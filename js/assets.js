@@ -132,9 +132,17 @@ export function loadPack(name) {
 }
 
 const texLoader = new THREE.TextureLoader();
-export function loadTexture(name, { srgb = true, repeat = true, aniso = 8, flipY = true, mip = true, base = BASE } = {}) {
+export function loadTexture(name, { srgb = true, repeat = true, aniso = 8, flipY = true, mip = true, base = BASE, half = false } = {}) {
   return track(
     texLoader.loadAsync(base + name).then((t) => {
+      if (half) {
+        // phones: a quarter of the memory, no visible difference on a small screen
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, t.image.width >> 1);
+        c.height = Math.max(1, t.image.height >> 1);
+        c.getContext('2d').drawImage(t.image, 0, 0, c.width, c.height);
+        t = new THREE.CanvasTexture(c);
+      }
       t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
       if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
       t.anisotropy = aniso;

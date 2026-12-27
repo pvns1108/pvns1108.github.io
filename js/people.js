@@ -31,18 +31,18 @@ const SKIN = `
 function personMaterial(map, bones, clips) {
   const mat = new THREE.MeshStandardMaterial({ map, roughness: 0.82, metalness: 0, alphaTest: 0.42, side: THREE.DoubleSide });
   const own = { tBones: { value: bones }, uClips: { value: clips } };
-  const vertex = (sh) => {
+  const vertex = (sh, first = '') => {
     Object.assign(sh.uniforms, own);
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\n${SKIN}`).replace('#include <begin_vertex>', 'mat4 sk = skinned(); vec3 transformed = ( sk * vec4( position, 1.0 ) ).xyz; vKind = aKind;').replace('attribute vec4 aSkinI;', 'attribute float aKind; attribute vec4 aSkinI;');
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\n${SKIN}`).replace('#include <begin_vertex>', `${first} vec3 transformed = ( sk * vec4( position, 1.0 ) ).xyz; vKind = aKind;`).replace('attribute vec4 aSkinI;', 'attribute float aKind; attribute vec4 aSkinI;');
   };
   patchMaterial(mat, 'person', (sh) => {
     vertex(sh);
-    sh.vertexShader = sh.vertexShader.replace('#include <beginnormal_vertex>', 'vec3 objectNormal = normalize( mat3( skinned() ) * normal );');
+    sh.vertexShader = sh.vertexShader.replace('#include <beginnormal_vertex>', 'mat4 sk = skinned(); vec3 objectNormal = normalize( mat3( sk ) * normal );');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vKind;')
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vKind > 0.25 && vKind < 0.75 ? 0.52 : 0.84;');
   });
   const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: 0.42 });
-  depth.onBeforeCompile = (sh) => { Object.assign(sh.uniforms, U); vertex(sh); };
+  depth.onBeforeCompile = (sh) => { Object.assign(sh.uniforms, U); vertex(sh, 'mat4 sk = skinned();'); };
   return { mat, depth };
 }
 

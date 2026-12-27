@@ -263,7 +263,7 @@ export function createSky(skyTexture) {
       ${FOG_GLSL}
       vec4 cubic( float v ) { vec4 n = vec4( 1.0, 2.0, 3.0, 4.0 ) - v; vec4 s = n * n * n; float x = s.x; float y = s.y - 4.0 * s.x; float z = s.z - 4.0 * s.y + 6.0 * s.x; return vec4( x, y, z, 6.0 - x - y - z ) / 6.0; }
       vec3 bicubic( vec2 uv ) {
-        vec2 sz = vec2( 4096.0, 1024.0 ); uv = uv * sz - 0.5; vec2 f = fract( uv ); uv -= f;
+        vec2 sz = vec2( textureSize( tSky, 0 ) ); uv = uv * sz - 0.5; vec2 f = fract( uv ); uv -= f;
         vec4 xc = cubic( f.x ), yc = cubic( f.y ); vec4 c = uv.xxyy + vec2( -0.5, 1.5 ).xyxy; vec4 s = vec4( xc.xz + xc.yw, yc.xz + yc.yw );
         vec4 o = ( c + vec4( xc.yw, yc.yw ) / s ) / sz.xxyy; float sx = s.x / ( s.x + s.y ), sy = s.z / ( s.z + s.w );
         return mix( mix( texture2D( tSky, o.yw ).rgb, texture2D( tSky, o.xw ).rgb, sx ), mix( texture2D( tSky, o.yz ).rgb, texture2D( tSky, o.xz ).rgb, sx ), sy );

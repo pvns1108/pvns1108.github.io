@@ -262,8 +262,8 @@ export function buildDistricts({ scene, city, props, reserve, makeCar, assets, r
       sign(a1, { x: F, y: right.H - 5.1, z: -14, side: 1, w: 13.5, h: 2.5, color: '#6ee7c8', sub: a2 ? `& ${a2}` : null, off: 0.85 });
     }
     billboard({ x: 12.2, z: -4.4, side: 1, title: P.name.toUpperCase(), tag: 'PORTFOLIO', sub: 'DEVELOPER & AI BUILDER · PSIT KANPUR', color: d.color, pick: { district: 'start' } });
-    props.put('stall', -11.6, K, 11.4, Math.PI / 2, 1, 1);
-    addSpill({ x: -11.4, y: 1.9, z: 11.4, w: 1.6, h: 1, color: new THREE.Color(2.4, 1.6, 0.8) });
+    props.put('stall', -12.3, K, 11.4, Math.PI / 2, 1, 1);
+    addSpill({ x: -12.1, y: 1.9, z: 11.4, w: 1.6, h: 1, color: new THREE.Color(2.4, 1.6, 0.8) });
     roadText(P.worldTitle, -15, { width: 11.6, height: 4.6 });
     roadText('START', 9, { width: 5.4, height: 2.2, x: -CITY.LANE });
     roadArrows(-27);
@@ -437,7 +437,7 @@ export function buildDistricts({ scene, city, props, reserve, makeCar, assets, r
       const foot = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.5, 0.5), darkPanel);
       foot.position.y = -2.95;
       t.group.add(foot);
-      mount(t.group, side * 11.2, K + 3.2, z + 5.5 - i * 9, side < 0 ? 0.5 : -0.5);
+      mount(t.group, side * 12.45, K + 3.2, z + 5.5 - i * 9, side < 0 ? 0.5 : -0.5);
     });
     anchors.push({ z, label: d.name, open: () => open.section('skills') });
   }

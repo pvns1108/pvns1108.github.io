@@ -1256,7 +1256,8 @@ function frame(now) {
   }
   camera.updateMatrixWorld();
   if (level.cube && camera.position.y < 30) world.carReflections(true, 1);
-  if (world.mirror.enabled && camera.position.y < 60) world.mirror.update(scene, camera);
+  world.mirror.set(level.mirror > 0 && safeMode < 2 && camera.position.y < 60); // from high up the sky reflection is enough
+  if (world.mirror.enabled) world.mirror.update(scene, camera);
   renderer.shadowMap.needsUpdate = !!level.shadows && !LITE;
 
   // Skip motion blur while the panel slides the view, and on camera cuts.
