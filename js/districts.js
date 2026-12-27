@@ -13,7 +13,7 @@ import {
 const K = CITY.KERB_H;
 const SODIUM = '#ffae42';
 
-export function buildDistricts({ scene, city, props, reserve, assets, rnd, aniso = 8, open }) {
+export function buildDistricts({ scene, city, props, reserve, makeCar, assets, rnd, aniso = 8, open }) {
   const pickables = [];
   const animated = [];
   const anchors = [];
@@ -755,7 +755,7 @@ export function buildDistricts({ scene, city, props, reserve, assets, rnd, aniso
     scene.add(clad);
 
     // interior: bright, with a tidy tool wall, benches, tyres and a car under repair
-    const wallMat = new THREE.MeshStandardMaterial({ color: '#b9b2a4', roughness: 0.85, emissive: '#ffcf96', emissiveIntensity: 0.2 });
+    const wallMat = new THREE.MeshStandardMaterial({ color: '#8f8a80', roughness: 0.85, emissive: '#ffcf96', emissiveIntensity: 0.05 });
     const inside = [];
     const ib = (sx, sy, sz, x, y, zz) => { const g = new THREE.BoxGeometry(sx, sy, sz); g.translate(x, y, zz); inside.push(g); };
     ib(33, 11, 0.2, 0, 5.6, gz - 9.6);
@@ -784,9 +784,31 @@ export function buildDistricts({ scene, city, props, reserve, assets, rnd, aniso
     const lift = framework([[[-13.2, 0, gz + 1], [-13.2, 3.6, gz + 1], 0.16], [[-9.4, 0, gz + 1], [-9.4, 3.6, gz + 1], 0.16], [[-13.2, 1.25, gz + 1], [-9.4, 1.25, gz + 1], 0.09], [[-13.2, 3.55, gz + 1], [-9.4, 3.55, gz + 1], 0.07]], 10);
     scene.add(new THREE.Mesh(lift, new THREE.MeshStandardMaterial({ color: '#c98a00', roughness: 0.4, metalness: 0.4, emissive: '#5a3c00', emissiveIntensity: 0.2 })));
     for (const zz of [-6, -1, 4]) for (const x of [-10.5, 0, 10.5]) { mount(new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.08, 0.22), glow('#fff0d6', 11)), x, 10.4, gz + zz); }
+    // painted dado, shelving with parts boxes, a workshop sign and a car up on the lift
+    const dado = [];
+    for (const [sx, sz, x, zz] of [[33, 0.06, 0, gz - 9.47], [0.06, 19, -16.27, gz], [0.06, 19, 16.27, gz]]) { const g = new THREE.BoxGeometry(sx, 1.5, sz); g.translate(x, 0.75, zz); dado.push(g); }
+    scene.add(new THREE.Mesh(mergeGeometries(dado), new THREE.MeshStandardMaterial({ color: '#2a2f38', roughness: 0.4 })));
+    const racks = [];
+    for (const s of [-1, 1]) for (let r = 0; r < 4; r++) for (let q = 0; q < 2; q++) racks.push([[s * 15.9, 1.9 + r * 0.95, gz - 7.5 + q * 7.4], [s * 15.9, 1.9 + r * 0.95, gz - 1.2 + q * 7.4], 0.05]);
+    scene.add(new THREE.Mesh(framework(racks), steel));
+    const crates = [];
+    const tones = [];
+    for (const s of [-1, 1]) for (let r = 0; r < 4; r++) for (let k = 0; k < 17; k++) { if (rnd() < 0.2) continue; const h = 0.3 + rnd() * 0.42; const g = new THREE.BoxGeometry(0.5, h, 0.4 + rnd() * 0.3); g.translate(s * 15.85, 1.95 + r * 0.95 + h / 2, gz - 7.4 + k * 0.82); crates.push(g); const c = new THREE.Color().setHSL([0.02, 0.08, 0.58, 0.33, 0.11][Math.floor(rnd() * 5)], 0.35 + rnd() * 0.3, 0.16 + rnd() * 0.2); tones.push([c, g.attributes.position.count]); }
+    const cr = mergeGeometries(crates);
+    cr.setAttribute('color', new THREE.Float32BufferAttribute(tones.flatMap(([c, n]) => Array.from({ length: n }, () => [c.r, c.g, c.b]).flat()), 3));
+    scene.add(new THREE.Mesh(cr, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75 })));
+    mount(letters('PK WORKSHOP', { h: 1.0, maxWidth: 12, color: '#ff5a3c', power: 2.4, depth: 0.1 }), 0, 6.3, gz - 9.4);
+    const project = makeCar('#1c4d8f');
+    project.position.set(-11.3, 1.34, gz + 1);
+    project.rotation.y = Math.PI;
+    scene.add(project);
+    const second = makeCar('#c9ccd0');
+    second.position.set(10.6, 0.01, gz - 0.6);
+    second.rotation.y = 2.75;
+    scene.add(second);
     const strip = new THREE.Mesh(new THREE.BoxGeometry(12.4, 0.1, 0.12), glow(d.color, 5));
     mount(strip, 0, 7.72, gz + 10.3);
-    features.push({ z, pos: [0, 7.4, gz + 4], color: '#ffd7a0', intensity: 420 });
+    features.push({ z, pos: [0, 8.2, gz + 1], color: '#ffd7a0', intensity: 170 });
     for (const x of [-4, 0, 4]) addSpill({ x, y: 3, z: gz + 9.4, w: 5, h: 5, color: new THREE.Color(1.7, 1.25, 0.8), gain: 1 });
 
     const zf = gz + 10.12;

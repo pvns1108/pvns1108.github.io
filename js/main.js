@@ -1050,6 +1050,7 @@ const prevPos = new THREE.Vector2();
 const lastCamPos = new THREE.Vector3();
 const drift = new THREE.Vector3();
 const headInfo = { pos: new THREE.Vector3(), dir: new THREE.Vector3(), on: 0 };
+const hold = { left: 0, done: null }; // test hook: draw a set number of frames, then freeze
 let feature = null; // one warm lamp that serves whichever landmark is close
 
 function updateFree(dt) {
@@ -1272,6 +1273,10 @@ function frame(now) {
   }
   cut = false;
   checkFrameHealth();
+  if (hold.left > 0 && --hold.left === 0) {
+    paused = true;
+    hold.done?.();
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -1316,7 +1321,7 @@ async function boot() {
   world = createWorld({ renderer, scene, assets, rnd: rand, aniso: Math.min(8, MAX_ANISO) });
   hero = world.hero;
   districts = buildDistricts({
-    scene, city: world.city, props: world.props, reserve: world.reserve, assets, rnd: rand, aniso: Math.min(8, MAX_ANISO),
+    scene, city: world.city, props: world.props, reserve: world.reserve, makeCar: world.makeCar, assets, rnd: rand, aniso: Math.min(8, MAX_ANISO),
     open: { section: openSection, project: openProject, certificate: openCertificate },
   });
   pickables.push(...districts.pickables);
@@ -1363,8 +1368,8 @@ async function boot() {
   // behind the start screen: a slow look at the car in the street
   setHeadlights(true);
   if (isNarrow()) {
-    cam.pos.set(-7.2, 1.3, 8.4);
-    cam.look.set(-2.4, 0.2, -4);
+    cam.pos.set(-6.4, 1.5, 9.2);
+    cam.look.set(-3.9, -1.5, -1);
   } else {
     cam.pos.set(-6.9, 1.05, 7.3);
     cam.look.set(-6.5, 1.34, -4);
@@ -1398,6 +1403,11 @@ async function boot() {
     get post() { return post; },
     get governor() { return governor; },
     goTo, enterFree, enterTour, endIntro, setQuality,
+    settle: (n) => new Promise((done) => {
+      Object.assign(hold, { left: n, done });
+      paused = false;
+      lastT = performance.now();
+    }),
     get mode() { return mode; },
     get intro() { return introTl; },
   };

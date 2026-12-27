@@ -128,7 +128,7 @@ export function buildSportsCar(assets, { color = '#a3060f', plate = 'UP65 PK 110
     signal: glow({ color: '#ff8a10' }),
     dash: glow({ color: '#0b0402' }),
     plate: plain({
-      color: '#ffffff', roughness: 0.45, metalness: 0,
+      color: '#c4c4c0', roughness: 0.4, metalness: 0,
       map: canvasTex(1024, 228, (g, w, h) => {
         g.fillStyle = '#eceae2';
         g.fillRect(0, 0, w, h);
@@ -265,7 +265,7 @@ export function buildSportsCar(assets, { color = '#a3060f', plate = 'UP65 PK 110
   headSpot.shadow.radius = 2;
   root.add(headSpot, headSpot.target);
   const tailGlow = new THREE.PointLight('#ff1408', 0, 7, 1.9);
-  tailGlow.position.set(0, 0.5, 2.75);
+  tailGlow.position.set(0, 0.22, 3.5);
   root.add(tailGlow);
 
   /* ---- exhaust flames (boost) ---- */
@@ -337,7 +337,7 @@ export function buildSportsCar(assets, { color = '#a3060f', plate = 'UP65 PK 110
     M.brake.color.copy(RED).multiplyScalar(0.05 + (lightsOn ? 1.1 : 0) + st.brake * 9);
     M.tailbar.color.copy(RED).multiplyScalar(0.04 + (lightsOn ? 2.6 : 0) + st.brake * 7);
     M.signal.color.setRGB(1, 0.32, 0.02).multiplyScalar(lightsOn ? 0.9 : 0.12);
-    const glowI = (lightsOn ? 0.5 : 0) + st.brake * 2.6;
+    const glowI = (lightsOn ? 0.7 : 0) + st.brake * 3.2;
 
     st.boost += ((s.boost > 0.05 ? s.boost : 0) - st.boost) * Math.min(1, dt * 14);
     const p = st.boost * (0.82 + 0.18 * Math.sin(st.t * 57));

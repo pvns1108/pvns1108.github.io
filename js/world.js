@@ -7,7 +7,7 @@ import { buildStreets, createMirror, noiseTexture, MAIN_ONLY, MIRROR_ONLY } from
 import { createCity, WALLS } from './city.js';
 import { createProps } from './props.js';
 import { createPeople } from './people.js';
-import { createTraffic, mirrorCar } from './traffic.js';
+import { createTraffic, mirrorCar, vehicleMaterial, codeGeometry } from './traffic.js';
 import { buildSportsCar, carCube } from './car.js';
 
 const PEOPLE = ['driver', 'm15', 'm17', 'f06', 'f03', 'm11'];
@@ -58,6 +58,16 @@ export function createWorld({ renderer, scene, assets, rnd, aniso = 8 }) {
   hero.body.add(ghost);
   hero.ghost = ghost;
   scene.add(hero.group);
+
+  /** A parked car in any colour (the light body, lamps off). */
+  function makeCar(paint) {
+    const m = vehicleMaterial();
+    m.userData.paint = new THREE.Color(paint);
+    m.userData.lights.value.set(0, 0, 0);
+    const mesh = new THREE.Mesh(codeGeometry(midGeo), m);
+    mesh.castShadow = mesh.receiveShadow = true;
+    return mesh;
+  }
 
   /* the two nearest street lamps cast real shadows that sweep past as you drive */
   const spots = (renderer.shadowMap.enabled ? [0, 1] : []).map(() => {
@@ -239,7 +249,7 @@ export function createWorld({ renderer, scene, assets, rnd, aniso = 8 }) {
   }
 
   return {
-    scene, city, props, hero, mirror, streets, spots, reserve, isReserved, finish, skyEnvironment, captureEnvironment, carReflections, lampShadows, assets,
+    scene, city, props, hero, mirror, streets, spots, reserve, isReserved, makeCar, finish, skyEnvironment, captureEnvironment, carReflections, lampShadows, assets,
     get people() { return people; },
     get traffic() { return traffic; },
     get cables() { return cableMesh; },
