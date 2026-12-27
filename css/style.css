@@ -120,14 +120,29 @@ body.cinematic .letterbox span { transform: scaleY(1); }
 /* ---------- Loader / title screen ---------- */
 .loader {
   position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; overflow: hidden;
+  background: linear-gradient(0deg, rgba(3, 4, 9, .82), rgba(3, 4, 9, .2) 46%, rgba(3, 4, 9, .35));
+  padding-left: var(--gutter-l); padding-right: var(--gutter-r);
+  transition: opacity .7s ease;
+}
+/* An opaque curtain hides the city while it loads; when it is ready the live street shows through. */
+.loader::before {
+  content: ""; position: absolute; inset: 0; transition: opacity 1.5s ease;
   background: radial-gradient(ellipse 80% 60% at 50% 110%, rgba(255, 120, 40, .28), transparent 60%),
               radial-gradient(ellipse 60% 50% at 50% -10%, rgba(79, 216, 255, .14), transparent 60%),
               linear-gradient(180deg, #020309, var(--night) 60%, #0a0f1d);
-  padding-left: var(--gutter-l); padding-right: var(--gutter-r);
-  transition: opacity .8s ease, transform .8s ease;
 }
-.loader.fade { opacity: 0; transform: scale(1.04); pointer-events: none; }
-.loader-bg { position: absolute; inset: 0; pointer-events: none; }
+.loader.ready::before, .loader.ready .loader-bg { opacity: 0; }
+.loader.dip::before { opacity: 1; background: #000; transition: opacity .34s ease; }
+.loader.dip .loader-inner { opacity: 0; transition: opacity .25s ease; }
+.loader.fade { opacity: 0; pointer-events: none; }
+.loader.ready .progress, .loader.ready .progress-label { display: none; }
+@media (min-width: 900px) and (min-height: 520px) {
+  .loader { place-items: center start; padding-left: max(var(--gutter-l), 6vw); background: linear-gradient(90deg, rgba(3, 4, 9, .9), rgba(3, 4, 9, .58) 34%, rgba(3, 4, 9, 0) 68%), linear-gradient(0deg, rgba(3, 4, 9, .6), transparent 34%); }
+  .loader .loader-inner { justify-items: start; text-align: left; }
+  .loader .loader-actions { justify-items: start; }
+  .loader .loader-secondary, .loader .loader-options { justify-content: flex-start; }
+}
+.loader-bg { position: absolute; inset: 0; pointer-events: none; transition: opacity 1.2s ease; }
 .loader-bg span {
   position: absolute; left: -10%; right: -10%; height: 2px; top: 50%;
   background: linear-gradient(90deg, transparent, rgba(255, 176, 32, .55), transparent);
